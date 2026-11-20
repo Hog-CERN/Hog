@@ -3173,6 +3173,89 @@ proc GetFileGenerics {filename {entity ""}} {
   }
 }
 
+## @brief Returns the list of Hog-managed generic base names (without prefix)
+proc HogGenericBaseNames {} {
+  return [list \
+    GLOBAL_DATE GLOBAL_TIME GLOBAL_VER GLOBAL_SHA \
+    TOP_SHA TOP_VER HOG_SHA HOG_VER \
+    CON_VER CON_SHA XML_VER XML_SHA FLAVOUR]
+}
+
+## @brief Extracts and validates the Hog generic prefix from an already-parsed
+#         hog.conf properties dictionary
+#
+# @param[in] properties  The dictionary returned by ReadConf
+# @return                Prefix string, or empty if not set/invalid
+proc GetHogGenericPrefixFromDict {properties} {
+  set prefix [string trim [DictGet [DictGet $properties hog] HOG_GENERIC_PREFIX ""]]
+
+  if {$prefix ne "" && ![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $prefix]} {
+    Msg Warning "HOG_GENERIC_PREFIX '$prefix' contains invalid characters. Ignoring prefix."
+    return ""
+  }
+
+  return $prefix
+}
+
+## @brief Returns the optional Hog generic prefix from hog.conf
+#
+# @param[in] proj_dir   Project path relative to Top/ (e.g. group/project)
+# @param[in] repo_path  Optional repository root path (default: current directory)
+# @return               Prefix string, or empty if not set
+proc GetHogGenericPrefix {proj_dir {repo_path ""}} {
+  if {$repo_path ne ""} {
+    set conf_file [file normalize "$repo_path/Top/$proj_dir/hog.conf"]
+  } else {
+    set conf_file [file normalize "Top/$proj_dir/hog.conf"]
+  }
+
+  if {![file exists $conf_file]} {
+    return ""
+  }
+
+  set properties [ReadConf $conf_file]
+  return [GetHogGenericPrefixFromDict $properties]
+}
+
+## @brief Applies the Hog generic prefix to a base generic name
+#
+# @param[in] base_name  Generic name without prefix
+# @param[in] prefix     Prefix from hog.conf
+# @return               Prefixed generic name
+proc HogGenericName {base_name {prefix ""}} {
+  if {$prefix eq ""} {
+    return $base_name
+  }
+  return "${prefix}${base_name}"
+}
+
+## @brief Checks if a generic is managed by Hog (optionally with prefix)
+#
+# @param[in] name    Generic name as set in the project
+# @param[in] prefix  Optional Hog generic prefix from hog.conf
+# @return            1 if Hog-managed, 0 otherwise
+proc IsHogManagedGeneric {name {prefix ""}} {
+  set upper_name [string toupper $name]
+  set base_name $upper_name
+
+  if {$prefix ne ""} {
+    set prefix_upper [string toupper $prefix]
+    if {[string match "${prefix_upper}*" $upper_name]} {
+      set base_name [string range $upper_name [string length $prefix_upper] end]
+    }
+  }
+
+  if {$base_name in [HogGenericBaseNames]} {
+    return 1
+  }
+
+  if {[regexp {_VER$|_SHA$} $base_name]} {
+    return 1
+  }
+
+  return 0
+}
+
 ## @brief Gets custom generics from hog
 #
 # @param[in] proj_dir:    the top folder of the project
@@ -6336,16 +6419,16 @@ proc LaunchImplementation {reset do_create run_folder project_name {repo_path .}
       Msg Info "PLACEROUTE PASSED."
     }
 
+    #Go to repository path
+    cd $repo_path
+
     # Check timing
     Msg Info "Run VERIFYTIMING ..."
-    if {[catch {run_tool -name {VERIFYTIMING} -script {Hog/Tcl/integrated/libero_timing.tcl}}]} {
+    if {[catch {run_tool -name {VERIFYTIMING} -script [file normalize "$repo_path/Hog/Tcl/integrated/libero_timing.tcl"]}]} {
       Msg CriticalWarning "VERIFYTIMING FAILED!"
     } else {
       Msg Info "VERIFYTIMING PASSED \n"
     }
-
-    #Go to repository path
-    cd $repo_path
 
     set describe [GetHogDescribe [file normalize ./Top/$project_name] $repo_path]
     Msg Info "Git describe set to $describe"
@@ -8200,6 +8283,8 @@ proc ReadListFile {args} {
             } elseif {[IsInList $list_file_ext {.src}] && [IsInList $extension {.c .cpp .h .hpp}]} {
               # Adding Vitis library
               set lib_name "$library$list_file_ext"
+            } elseif {[IsLibero] && $list_file_ext == ".src"} {
+              set lib_name "$library.src"
             } else {
               # Other files are stored in the OTHER dictionary from vivado (no library assignment)
               set lib_name "others.src"
@@ -8572,35 +8657,48 @@ proc WriteGenerics {
   {cheby_ver ""} {cheby_hash ""}
 } {
   Msg Info "Passing parameters/generics to project's top module..."
+  # Read the project hog.conf once and reuse it for both the generic prefix
+  # and the user-defined project generics
+  set conf_file [file normalize "$repo_path/Top/$design/hog.conf"]
+  set hog_properties [dict create]
+  if {[file exists $conf_file]} {
+    set hog_properties [ReadConf $conf_file]
+  } else {
+    Msg Warning "File $conf_file not found."
+  }
+  set hog_prefix [GetHogGenericPrefixFromDict $hog_properties]
+  if {$hog_prefix ne ""} {
+    Msg Info "Using Hog generic prefix '$hog_prefix'"
+  }
   #####  Passing Hog generic to top file
   # set global generic variables
   set generic_string [concat \
-    "GLOBAL_DATE=[FormatGeneric $date]" \
-    "GLOBAL_TIME=[FormatGeneric $timee]" \
-    "GLOBAL_VER=[FormatGeneric $version]" \
-    "GLOBAL_SHA=[FormatGeneric $commit]" \
-    "TOP_SHA=[FormatGeneric $top_hash]" \
-    "TOP_VER=[FormatGeneric $top_ver]" \
-    "HOG_SHA=[FormatGeneric $hog_hash]" \
-    "HOG_VER=[FormatGeneric $hog_ver]" \
-    "CON_VER=[FormatGeneric $cons_ver]" \
-    "CON_SHA=[FormatGeneric $cons_hash]"]
+    "[HogGenericName GLOBAL_DATE $hog_prefix]=[FormatGeneric $date]" \
+    "[HogGenericName GLOBAL_TIME $hog_prefix]=[FormatGeneric $timee]" \
+    "[HogGenericName GLOBAL_VER $hog_prefix]=[FormatGeneric $version]" \
+    "[HogGenericName GLOBAL_SHA $hog_prefix]=[FormatGeneric $commit]" \
+    "[HogGenericName TOP_SHA $hog_prefix]=[FormatGeneric $top_hash]" \
+    "[HogGenericName TOP_VER $hog_prefix]=[FormatGeneric $top_ver]" \
+    "[HogGenericName HOG_SHA $hog_prefix]=[FormatGeneric $hog_hash]" \
+    "[HogGenericName HOG_VER $hog_prefix]=[FormatGeneric $hog_ver]" \
+    "[HogGenericName CON_VER $hog_prefix]=[FormatGeneric $cons_ver]" \
+    "[HogGenericName CON_SHA $hog_prefix]=[FormatGeneric $cons_hash]"]
   # xml hash
   if {$xml_hash != "" && $xml_ver != ""} {
     lappend generic_string \
-      "XML_VER=[FormatGeneric $xml_ver]" \
-      "XML_SHA=[FormatGeneric $xml_hash]"
+      "[HogGenericName XML_VER $hog_prefix]=[FormatGeneric $xml_ver]" \
+      "[HogGenericName XML_SHA $hog_prefix]=[FormatGeneric $xml_hash]"
   }
   # cheby hash
   if {$cheby_hash != "" && $cheby_ver != ""} {
     lappend generic_string \
-      "CHEBY_VER=[FormatGeneric $cheby_ver]" \
-      "CHEBY_SHA=[FormatGeneric $cheby_hash]"
+      "[HogGenericName CHEBY_VER $hog_prefix]=[FormatGeneric $cheby_ver]" \
+      "[HogGenericName CHEBY_SHA $hog_prefix]=[FormatGeneric $cheby_hash]"
   }
   #set project specific lists
   foreach l $libs v $vers h $hashes {
-    set ver "[string toupper $l]_VER=[FormatGeneric $v]"
-    set hash "[string toupper $l]_SHA=[FormatGeneric $h]"
+    set ver "[HogGenericName "[string toupper $l]_VER" $hog_prefix]=[FormatGeneric $v]"
+    set hash "[HogGenericName "[string toupper $l]_SHA" $hog_prefix]=[FormatGeneric $h]"
     # Replaces all occurrences of dots (.) and hyphens (-) in the generic name
     # with underscores (_) to make it compatible with VHDL/Verilog syntax
     # Uses regsub with -all flag to replace all matches of the regex pattern [\.-]
@@ -8610,26 +8708,26 @@ proc WriteGenerics {
   }
 
   foreach e $ext_names h $ext_hashes {
-    set hash "[string toupper $e]_SHA=[FormatGeneric $h]"
+    set hash "[HogGenericName "[string toupper $e]_SHA" $hog_prefix]=[FormatGeneric $h]"
     lappend generic_string "$hash"
   }
 
   foreach repo $user_ip_repos v $user_ip_vers h $user_ip_hashes {
     set repo_name [file tail $repo]
-    set ver "[string toupper $repo_name]_VER=[FormatGeneric $v]"
-    set hash "[string toupper $repo_name]_SHA=[FormatGeneric $h]"
+    set ver "[HogGenericName "[string toupper $repo_name]_VER" $hog_prefix]=[FormatGeneric $v]"
+    set hash "[HogGenericName "[string toupper $repo_name]_SHA" $hog_prefix]=[FormatGeneric $h]"
     set ver [regsub -all {[\.-]} $ver {_}]
     set hash [regsub -all {[\.-]} $hash {_}]
     lappend generic_string "$ver" "$hash"
   }
 
   if {$flavour != -1} {
-    lappend generic_string "FLAVOUR=$flavour"
+    lappend generic_string "[HogGenericName FLAVOUR $hog_prefix]=$flavour"
   }
 
   # Dealing with project generics in Vivado
   if {[IsVivado] || [IsVitisClassic] || [IsVitisUnified]} {
-    set prj_generics [GenericToSimulatorString [GetGenericsFromConf $design] "Vivado"]
+    set prj_generics [GenericToSimulatorString [DictGet $hog_properties generics] "Vivado"]
     set generic_string "$prj_generics $generic_string"
   }
 

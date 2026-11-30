@@ -118,7 +118,16 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "kinit authentication failure"; export ENABLE_EOS=0; }
+              for KINIT_TRY in 1 2 3 4 5; do
+                kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+                if [ "$KINIT_TRY" -eq 5 ]; then
+                  echo "Hog-CI(warning) - kinit failed after 5 attempts, disabling EOS.";
+                  export ENABLE_EOS=0;
+                else
+                  echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                  sleep 2;
+                fi;
+              done;
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
               export ENABLE_EOS=0;
@@ -213,7 +222,16 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "kinit authentication failure"; export ENABLE_EOS=0; }
+              for KINIT_TRY in 1 2 3 4 5; do
+                kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+                if [ "$KINIT_TRY" -eq 5 ]; then
+                  echo "Hog-CI(warning) - kinit failed after 5 attempts, disabling EOS.";
+                  export ENABLE_EOS=0;
+                else
+                  echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                  sleep 2;
+                fi;
+              done;
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
               export ENABLE_EOS=0;

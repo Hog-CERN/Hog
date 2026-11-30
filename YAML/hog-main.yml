@@ -303,7 +303,16 @@ archive_binary_files:
             echo "defined.";
           fi;
           if command -v kinit &> /dev/null; then
-            kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "[WARNING] Kinit authentication failure. Disabling EOS features."; ENABLE_EOS=0; }
+            for KINIT_TRY in 1 2 3; do
+              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+              if [ "$KINIT_TRY" -eq 3 ]; then
+                echo "Hog-CI(warning) - kinit failed after 3 attempts, disabling EOS.";
+                ENABLE_EOS=0;
+              else
+                echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                sleep 2;
+              fi;
+            done;
           fi;
         fi;
       else

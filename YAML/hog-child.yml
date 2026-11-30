@@ -118,15 +118,15 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              KINIT_ATTEMPTS=0; KINIT_MAX_ATTEMPTS=5;
-              until echo "$EOS_PASSWORD" | kinit "$EOS_USER@CERN.CH"; do
-                KINIT_ATTEMPTS=$((KINIT_ATTEMPTS+1));
-                if [ "$KINIT_ATTEMPTS" -ge "$KINIT_MAX_ATTEMPTS" ]; then
-                  echo "Hog-CI(warning) - kinit failed after $KINIT_MAX_ATTEMPTS attempts, disabling EOS.";
+              for KINIT_TRY in 1 2 3 4 5; do
+                kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+                if [ "$KINIT_TRY" -eq 5 ]; then
+                  echo "Hog-CI(warning) - kinit failed after 5 attempts, disabling EOS.";
                   export ENABLE_EOS=0;
-                  break;
+                else
+                  echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                  sleep 2;
                 fi;
-                echo "Retrying"; sleep 2;
               done;
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
@@ -222,15 +222,15 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              KINIT_ATTEMPTS=0; KINIT_MAX_ATTEMPTS=5;
-              until echo "$EOS_PASSWORD" | kinit "$EOS_USER@CERN.CH"; do
-                KINIT_ATTEMPTS=$((KINIT_ATTEMPTS+1));
-                if [ "$KINIT_ATTEMPTS" -ge "$KINIT_MAX_ATTEMPTS" ]; then
-                  echo "Hog-CI(warning) - kinit failed after $KINIT_MAX_ATTEMPTS attempts, disabling EOS.";
+              for KINIT_TRY in 1 2 3 4 5; do
+                kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+                if [ "$KINIT_TRY" -eq 5 ]; then
+                  echo "Hog-CI(warning) - kinit failed after 5 attempts, disabling EOS.";
                   export ENABLE_EOS=0;
-                  break;
+                else
+                  echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                  sleep 2;
                 fi;
-                echo "Retrying"; sleep 2;
               done;
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
@@ -278,21 +278,23 @@
       fi;
     - echo "Hog-CI(info) - Launching workflow now...";
     - if [ "$ONLY_SYNTH" = '1' ]; then
-        EXEC_CMD="./Hog/Do -njobs $HOG_NJOBS $CHECK_SYNTAX SYNTH $PROJECT_NAME";
+        EXEC_CMD=(./Hog/Do -njobs "$HOG_NJOBS" ${CHECK_SYNTAX:+"$CHECK_SYNTAX"} SYNTH "$PROJECT_NAME");
       else
-        EXEC_CMD="./Hog/Do -njobs $HOG_NJOBS $NO_BITSTREAM $CHECK_SYNTAX WORKFLOW $PROJECT_NAME";
+        EXEC_CMD=(./Hog/Do -njobs "$HOG_NJOBS" ${NO_BITSTREAM:+"$NO_BITSTREAM"} ${CHECK_SYNTAX:+"$CHECK_SYNTAX"} WORKFLOW "$PROJECT_NAME");
       fi;
     - if [ -f "$HOG_APPTAINER_IMAGE" ]; then
         if [ "$ENABLE_EOS" = "1" ]; then
-          FULL_CMD="echo \"$EOS_PASSWORD\" | kinit $EOS_USER@CERN.CH || echo \"Kinit failed with exit code \$?, but continuing anyway...\"; $EXEC_CMD";
+          export APPTAINERENV_EOS_USER="$EOS_USER";
+          export APPTAINERENV_EOS_PASSWORD="$EOS_PASSWORD";
+          KINIT_CMD='kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || echo "Kinit failed with exit code $?, but continuing anyway...";';
         else
-          FULL_CMD="$EXEC_CMD";
+          KINIT_CMD="";
         fi;
-        echo "$APP_CMD bash -c '${FULL_CMD}'";
-        eval "$APP_CMD bash -c '${FULL_CMD}'";
+        echo "$APP_CMD bash -c '${KINIT_CMD} exec \"\$@\"' bash ${EXEC_CMD[*]}";
+        $APP_CMD bash -c "${KINIT_CMD} exec \"\$@\"" bash "${EXEC_CMD[@]}";
       else
-        echo "$EXEC_CMD";
-        eval "$EXEC_CMD";
+        echo "${EXEC_CMD[*]}";
+        "${EXEC_CMD[@]}";
       fi;
     - if [ "$ONLY_SYNTH" = '1' ]; then
         echo "Hog-CI(info) - Adding version and utilization summaries to note...";
@@ -429,11 +431,13 @@ check-timing:
         echo "The following projects have failed timing:$FAILED_PRJS";
         mr_msg="The following projects have failed timing:$FAILED_PRJS";
         glab mr note $CI_MERGE_REQUEST_IID -m "$mr_msg";
-        exit 1;
+        if [ -n "$HOG_FAIL_TIMING" ] && [ "$HOG_FAIL_TIMING" = '1' ]; then
+          exit 1;
+        fi;
       else
         echo "All projects met timing. All good!";
       fi;
-  allow_failure: true
+  allow_failure: false
 
 
 .sigasi_lint: &sigasi_lint

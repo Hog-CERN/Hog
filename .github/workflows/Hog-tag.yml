@@ -163,7 +163,16 @@ jobs:
           fi
           if [[ $BIN_PATH == /eos/* ]]; then
             if command -v kinit &> /dev/null; then
-              until echo $EOS_PASSWORD | kinit $EOS_USER@CERN.CH ; do echo "Retrying"; sleep 2; done;
+              for KINIT_TRY in 1 2 3 4 5; do
+                kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
+                if [ "$KINIT_TRY" -eq 5 ]; then
+                  echo "::error::Hog-CI(error) - kinit failed after 5 attempts, cannot copy binary files to EOS path $BIN_PATH.";
+                  exit 1;
+                else
+                  echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
+                  sleep 2;
+                fi;
+              done;
             else
               echo "kinit command not found. Skipping kinit step.";
             fi;

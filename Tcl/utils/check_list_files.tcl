@@ -381,8 +381,18 @@ if {[IsXilinx]} {
       foreach propReport [split "[report_property -return_string -all $proj_run]" "\n"] {
         if {[string equal "[lindex $propReport 2]" "false"]} {
           lappend run_props [lindex $propReport 0]
+        } elseif { ![string equal "[lindex $propReport 2]" "true"]} {
+          # vivado properties can have spaces. Following will catch cases where only 1 space is present.
+          # could be better to write a parser looking for the initial read-only setting.
+          # Vivado has no options to specifcally request the report in a csv format. Report columns are split on 2+ spaces.
+          if {[string equal "[lindex $propReport 3]" "false"]} {
+            # Msg Info "hidden setting from report_property found"
+            lappend run_props "[lindex $propReport 0] [lindex $propReport 1]"
+          }
         }
       }
+      # set debugList [report_property -return_string -all $proj_run]
+      # Msg Info "proj_run  $debugList"
       # Append BOARD_PART_REPO_PATHS since it is not in given by report_property...
       if {$proj_run == [current_project]} {
         lappend run_props "BOARD_PART_REPO_PATHS"

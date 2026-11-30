@@ -200,7 +200,7 @@ namespace eval Tools::Vivado {
     FlowControl::Require PROJECT_OPEN
     set user_repo "0"
     Msg Info "Setting project-wide properties..."
-    set proj_props [CurrentProject::Get config main]
+    set proj_props [expr {[CurrentProject::Exists config main] ? [CurrentProject::Get config main] : {}}]
     dict for {prop_name prop_val} $proj_props {
       if {[string tolower $prop_name] != "ip_repo_paths"} {
         if {[string tolower $prop_name] != "part"} {
@@ -253,7 +253,7 @@ namespace eval Tools::Vivado {
             lassign [GetHogFiles -ext_path [CurrentProject::Get HOG_EXTERNAL_PATH] [CurrentProject::Get list_path] [Repo::Get repo_path]] lib prop dummy
             foreach {l f} $lib {
               foreach ff $f {
-                lappend hog_files $ff:
+                lappend hog_files $ff
               }
             }
             if {[lsearch $hog_files $utility_file] < 0} {
@@ -574,93 +574,6 @@ namespace eval Tools::Vivado {
     }
   }
 
-  ## @brief uses the content of globalSettings::PROPERTIES to set additional project properties
-  #
-  proc ConfigureProperties {} {
-    set cur_dir [pwd]
-    cd [Repo::Get repo_path]
-    set user_repo "0"
-    # Setting Main Properties
-    if {[CurrentProject::Exists PROPERTIES]} {
-      if {[dict exists [ CurrentProject::Get PROPERTIES] main]} {
-        Msg Info "Setting project-wide properties..."
-        set proj_props [dict get [ CurrentProject::Get PROPERTIES] main]
-        dict for {prop_name prop_val} $proj_props {
-          if {[string tolower $prop_name] != "ip_repo_paths"} {
-            if {[string tolower $prop_name] != "part"} {
-              # Part is already set
-              Msg Debug "Setting $prop_name = $prop_val"
-              set_property -name $prop_name -value $prop_val -objects [current_project]
-            }
-          } else {
-            set ip_repo_list [regsub -all {\s+} $prop_val " [Repo::Get repo_path]/"]
-            set ip_repo_list [Repo::Get repo_path]/$ip_repo_list
-            set user_repo "1"
-            Msg Info "Setting $ip_repo_list as user IP repository..."
-            if {[IsISE]} {
-              set_property ip_repo_paths "$ip_repo_list" [current_fileset]
-            } else {
-              set_property ip_repo_paths "$ip_repo_list" [current_project]
-            }
-            update_ip_catalog
-          }
-        }
-      }
-      # Setting Run Properties
-      foreach run [get_runs -quiet] {
-        if {[CurrentProject::Exists config $run]} {
-          Msg Info "Setting properties for run: $run..."
-          set run_props [dict get [ CurrentProject::Get config] $run]
-          #set_property -dict $run_props $run
-          set stragety_str "STRATEGY strategy Strategy"
-          Msg Debug "Setting Strategy and Flow for run $run (if specified in hog.conf)"
-          foreach s $stragety_str {
-            if {[dict exists $run_props $s]} {
-              set prop [dict get $run_props $s]
-              set_property -name $s -value $prop -objects $run
-              set run_props [dict remove $run_props $s]
-              Msg Warning "A strategy for run $run has been defined inside hog.conf. This prevents Hog to compare the project properties. \
-              Please regenerate your hog.conf file using the dedicated Hog button."
-              Msg Info "Setting $s = $prop"
-            }
-          }
-
-          dict for {prop_name prop_val} $run_props {
-            Msg Debug "Setting $prop_name = $prop_val"
-            if {[string trim $prop_val] == ""} {
-              Msg Warning "Property $prop_name has empty value. Skipping..."
-              continue
-            }
-            if {[IsInList [string toupper $prop_name] [VIVADO_PATH_PROPERTIES] 1]} {
-              # Check that the file exists before setting these properties
-              set utility_file [Repo::Get repo_path]/$prop_val
-              if {[file exists $utility_file]} {
-                lassign [GetHogFiles -ext_path [CurrentProject::Get config HOG_EXTERNAL_PATH] [Repo::Get list_path] [Repo::Get repo_path]] lib prop dummy
-                foreach {l f} $lib {
-                  foreach ff $f {
-                    lappend hog_files $ff
-                  }
-                }
-                if {[lsearch $hog_files $utility_file] < 0} {
-                  Msg CriticalWarning "The file: $utility_file is set as a property in hog.conf, \
-                  but is not added to the project in any list file. Hog cannot track it."
-                } else {
-                  #Add file tu utils_1 to avoid warning
-                  AddFile [Repo::Get repo_path]/$prop_val [get_filesets -quiet utils_1]
-                }
-                set_property -name $prop_name -value $utility_file -objects $run
-              } else {
-                Msg Warning "Impossible to set property $prop_name to $prop_val. File is missing"
-              }
-            } else {
-              set_property -name $prop_name -value $prop_val -objects $run
-            }
-          }
-        }
-      }
-    }
-    cd $cur_dir
-  }
 
 
 

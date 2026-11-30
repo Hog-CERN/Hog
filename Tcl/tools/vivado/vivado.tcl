@@ -146,7 +146,7 @@ namespace eval Tools::Vivado {
   proc CreateProject {} {
 
     FlowControl::Require VIVADO_INITIALIZED
-    CurrentProject::SaveJsonToFile [Repo::Get repo_path]/last_run.json 1
+    CurrentProject::SaveJsonToFile [Repo::Get repo_path]/.hog_last_run.json 1
 
     if {[file exists [CurrentProject::Get project_file]] && [Launcher::GetOr options recreate 1] == 0} {
       Msg Info "Project file found at [CurrentProject::Get project_file], opening project..."

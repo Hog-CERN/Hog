@@ -1023,6 +1023,7 @@ namespace eval Commands {
     set node       [dict get $request node]
     set typed_path [dict get $request typed_path]
     set project    [dict get $request project]
+    set proj_name  [dict get $request project_name]
     set raw_opts   [dict get $request options]
 
     if {"--help" in $raw_opts || "-help" in $raw_opts || "-h" in $raw_opts || "-?" in $raw_opts} {
@@ -1031,9 +1032,9 @@ namespace eval Commands {
     }
 
     if {$project ne "" && $node ne "" && [Node::RequiresProj $node]} {
-      set _conf [file join [Repo::Get top_path] $project hog.conf]
+      set _conf [file join [Repo::Get top_path] $proj_name hog.conf]
       if {![file exists $_conf]} {
-        return -code error "Project '$project' not found (no hog.conf at $_conf)."
+        return -code error "Project '$proj_name' not found (no hog.conf at $_conf)."
       }
     }
 

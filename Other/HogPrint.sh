@@ -29,45 +29,51 @@ function HogPrint() {
     echo "Error: missing input! Got: $1!"
     return 1
   fi
-  cd "$1" || exit 1
-  ver=$(git describe --always)
-  HOG_GIT_VERSION=$(git describe --always)
 
-  if [[ -v "HOG_COLOR" && "${HOG_COLOR}" =~ ^[0-9]+$ && "${HOG_COLOR}" -gt 0 ]]; then
-    if [[ "${HOG_COLOR}" =~ ^[0-9]+$ && "${HOG_COLOR}" -gt 1 ]]; then
-      logo_file=./images/hog_logo_full_color.txt
-    else
-      logo_file=./images/hog_logo_color.txt
-    fi
-  else
-    logo_file=./images/hog_logo.txt
-  fi
-  if [ -f $logo_file ]; then
-    while IFS= read -r line; do
-      if [[ "$line" == *"Version:"* ]]; then
-        version_str="Version: $HOG_GIT_VERSION"
-        version_len=${#HOG_GIT_VERSION}
-        # Replace "Version:" and the following spaces with "Version: $HOG_GIT_VERSION"
-        line=$(echo "$line" | sed -E "s/(Version:)[ ]{0,$((version_len + 1))}/\1 $HOG_GIT_VERSION/")
-        # Pad or trim to match original line length
-        echo -e "$line"
+  if [[ -d "$1" ]]; then
+    cd "$1" || return 1
+
+    HOG_GIT_VERSION=$(git describe --always)
+
+    if [[ -v "HOG_COLOR" && "${HOG_COLOR}" =~ ^[0-9]+$ && "${HOG_COLOR}" -gt 0 ]]; then
+      if [[ "${HOG_COLOR}" =~ ^[0-9]+$ && "${HOG_COLOR}" -gt 1 ]]; then
+        logo_file=./images/hog_logo_full_color.txt
       else
-        echo -e "$line"
+        logo_file=./images/hog_logo_color.txt
       fi
-    done < "$logo_file"
-    echo ""
-    echo "  ★  Like Hog? Star us on GitLab: https://gitlab.com/hog-cern/Hog  |  GitHub: https://github.com/hog-cern/Hog"
-    echo ""
-    export HOG_LOGO_PRINTED=1
+    else
+      logo_file=./images/hog_logo.txt
+    fi
+    if [ -f $logo_file ]; then
+      while IFS= read -r line; do
+        if [[ "$line" == *"Version:"* ]]; then
+          version_len=${#HOG_GIT_VERSION}
+          # Replace "Version:" and the following spaces with "Version: $HOG_GIT_VERSION"
+          line=$(echo "$line" | sed -E "s/(Version:)[ ]{0,$((version_len + 1))}/\1 $HOG_GIT_VERSION/")
+          # Pad or trim to match original line length
+          echo -e "$line"
+        else
+          echo -e "$line"
+        fi
+      done < "$logo_file"
+      echo ""
+      echo "  ★  Like Hog? Star us on GitLab: https://gitlab.com/hog-cern/Hog  |  GitHub: https://github.com/hog-cern/Hog"
+      echo ""
+      export HOG_LOGO_PRINTED=1
+    else
+      echo "Warning: Logo file $logo_file doesn't exist"
+    fi
+    # echo
+    # cat ./images/hog_logo.txt
+    # echo " Version: ${ver}"
+    # echo
+    cd "${OLDPWD}" || exit >> /dev/null
+    return 0
+
   else
-    Msg Warning "Logo file $logo_file doesn't exist"
+    echo "Warning: supplied path is not a directory"
+    return 1
   fi
-  # echo
-  # cat ./images/hog_logo.txt
-  # echo " Version: ${ver}"
-  # echo
-  cd "${OLDPWD}" || exit >> /dev/null
-  return 0
 }
 
 function HogVer() {
@@ -109,9 +115,13 @@ function HogVer() {
       echo "Info: Latest official version is $master_version, nothing to do."
     fi
 
+    export CHECK_FOR_HOG_UPDATES=0
+    cd ${OLDPWD} || exit >> /dev/null
+  else
+    echo "Warning: supplied path is not a directory"
+    return 1
   fi
-  export CHECK_FOR_HOG_UPDATES=0
-  cd ${OLDPWD} || exit >> /dev/null
+
   return 0
 }
 

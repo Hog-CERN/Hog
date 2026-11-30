@@ -190,7 +190,7 @@ if {[IsVivado] || [IsSynplify] || [IsDiamond]} {
       Msg CriticalWarning "Project list or hog.conf mismatch, will use current SHA ($this_commit) and version will be set to 0."
       set commit 0000000
       set version 00000000
-    } else {
+    } elseif {$list_mismatch || $conf_mismatch} {
       Msg Warning "Project list or hog.conf mismatch found, but ignored because ALLOW_FAIL_ON_LIST/ALLOW_FAIL_ON_CONF is set in hog.conf."
     }
   }

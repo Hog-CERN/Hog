@@ -391,12 +391,14 @@ jobs:
                     fi;
                   fi;
                   if [ "$ENABLE_EOS" = "1" ]; then
-                    FULL_CMD="kinit $EOS_USER@CERN.CH <<< \"$EOS_PASSWORD\" || echo \"Kinit failed with exit code \$?, but continuing anyway...\"; $EXEC_CMD";
+                    export APPTAINERENV_EOS_USER="$EOS_USER";
+                    export APPTAINERENV_EOS_PASSWORD="$EOS_PASSWORD";
+                    KINIT_CMD='kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || echo "Kinit failed with exit code $?, but continuing anyway...";';
                   else
-                    FULL_CMD="$EXEC_CMD";
+                    KINIT_CMD="";
                   fi;
-                  echo "$APP_CMD bash -c '${FULL_CMD}'";
-                  eval "$APP_CMD bash -c '${FULL_CMD}'";
+                  echo "$APP_CMD bash -c '${KINIT_CMD} exec \"\$@\"' bash $EXEC_CMD";
+                  $APP_CMD bash -c "${KINIT_CMD} exec \"\$@\"" bash $EXEC_CMD;
                 else
                   echo "$EXEC_CMD";
                   eval "$EXEC_CMD";

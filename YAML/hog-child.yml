@@ -260,9 +260,9 @@
       fi;
     - echo "Hog-CI(info) - Launching workflow now...";
     - if [ "$ONLY_SYNTH" = '1' ]; then
-        EXEC_CMD="./Hog/Do -njobs $HOG_NJOBS $CHECK_SYNTAX SYNTH $PROJECT_NAME";
+        EXEC_CMD=(./Hog/Do -njobs "$HOG_NJOBS" ${CHECK_SYNTAX:+"$CHECK_SYNTAX"} SYNTH "$PROJECT_NAME");
       else
-        EXEC_CMD="./Hog/Do -njobs $HOG_NJOBS $NO_BITSTREAM $CHECK_SYNTAX WORKFLOW $PROJECT_NAME";
+        EXEC_CMD=(./Hog/Do -njobs "$HOG_NJOBS" ${NO_BITSTREAM:+"$NO_BITSTREAM"} ${CHECK_SYNTAX:+"$CHECK_SYNTAX"} WORKFLOW "$PROJECT_NAME");
       fi;
     - if [ -f "$HOG_APPTAINER_IMAGE" ]; then
         if [ "$ENABLE_EOS" = "1" ]; then
@@ -272,11 +272,11 @@
         else
           KINIT_CMD="";
         fi;
-        echo "$APP_CMD bash -c '${KINIT_CMD} exec \"\$@\"' bash $EXEC_CMD";
-        $APP_CMD bash -c "${KINIT_CMD} exec \"\$@\"" bash $EXEC_CMD;
+        echo "$APP_CMD bash -c '${KINIT_CMD} exec \"\$@\"' bash ${EXEC_CMD[*]}";
+        $APP_CMD bash -c "${KINIT_CMD} exec \"\$@\"" bash "${EXEC_CMD[@]}";
       else
-        echo "$EXEC_CMD";
-        eval "$EXEC_CMD";
+        echo "${EXEC_CMD[*]}";
+        "${EXEC_CMD[@]}";
       fi;
     - if [ "$ONLY_SYNTH" = '1' ]; then
         echo "Hog-CI(info) - Adding version and utilization summaries to note...";

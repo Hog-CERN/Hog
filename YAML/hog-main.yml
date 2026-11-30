@@ -303,7 +303,7 @@ archive_binary_files:
             echo "defined.";
           fi;
           if command -v kinit &> /dev/null; then
-            kinit $EOS_USER@CERN.CH <<< $EOS_PASSWORD || echo "Exiting due to kinit authentication failure"; exit 1
+            kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "Exiting due to kinit authentication failure"; exit 1; }
           fi;
         fi;
       else

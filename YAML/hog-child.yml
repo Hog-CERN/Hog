@@ -118,7 +118,7 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              kinit $EOS_USER@CERN.CH <<< $EOS_PASSWORD || echo "kinit authentication failure"; export ENABLE_EOS=0;
+              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "kinit authentication failure"; export ENABLE_EOS=0; }
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
               export ENABLE_EOS=0;
@@ -213,7 +213,7 @@
         if echo "$HOG_IP_PATH" | grep -q '^/eos/'; then
           if [ "$ENABLE_EOS" -eq 1 ]; then
             if command -v kinit &> /dev/null; then
-              kinit $EOS_USER@CERN.CH <<< $EOS_PASSWORD || echo "kinit authentication failure"; export ENABLE_EOS=0;
+              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "kinit authentication failure"; export ENABLE_EOS=0; }
             else
               echo "Hog-CI(warning) - kinit command not found, skipping EOS authentication.";
               export ENABLE_EOS=0;
@@ -266,7 +266,7 @@
       fi;
     - if [ -f "$HOG_APPTAINER_IMAGE" ]; then
         if [ "$ENABLE_EOS" = "1" ]; then
-          FULL_CMD="kinit $EOS_USER@CERN.CH <<< $EOS_PASSWORD || echo \"Kinit failed with exit code \$?, but continuing anyway...\"; $EXEC_CMD";
+          FULL_CMD="kinit $EOS_USER@CERN.CH <<< \"$EOS_PASSWORD\" || echo \"Kinit failed with exit code \$?, but continuing anyway...\"; $EXEC_CMD";
         else
           FULL_CMD="$EXEC_CMD";
         fi;

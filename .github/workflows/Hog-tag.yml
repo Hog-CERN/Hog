@@ -163,7 +163,7 @@ jobs:
           fi
           if [[ $BIN_PATH == /eos/* ]]; then
             if command -v kinit &> /dev/null; then
-              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || echo "kinit authentication failure"
+              kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" || { echo "[WARNING] Kinit authentication failure. Disabling EOS features."; ENABLE_EOS=0; }
             else
               echo "kinit command not found. Skipping kinit step.";
             fi;

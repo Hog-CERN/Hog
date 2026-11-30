@@ -121,12 +121,13 @@ for executable in "${executables[@]}"; do
 done
 
 if [ "$found" == 1 ]; then
-    # Most vendor tclsh binaries need their own libraries and Tcl script library to start up,
-    # but forcing them when they are not needed makes the interpreter pick the vendor libtcl and
-    # init.tcl, which come with an empty tcl_pkgPath. That drops the system directories from
-    # auto_path and hides the packages installed there (tcllib: inifile, cmdline, ...).
-    # So only set them if the interpreter cannot start cleanly on its own.
-    if ! tclsh_starts_cleanly "$executable_path"; then
+    # Vendor tclsh binaries need their own libraries and Tcl script library to start up, so these
+    # are always set, as they have always been.
+    # The exception is Quartus: forcing them when they are not needed makes its tclsh pick the
+    # vendor libtcl and init.tcl, which come with an empty tcl_pkgPath. That drops the system
+    # directories from auto_path and hides the packages installed there (tcllib: inifile,
+    # cmdline, ...). So for Quartus only, set them if the interpreter cannot start cleanly on its own.
+    if [ "$exe_name" != "quartus" ] || ! tclsh_starts_cleanly "$executable_path"; then
         export LD_LIBRARY_PATH=$library_path:$LD_LIBRARY_PATH
         if [ "$found_tcl_lib" == 1 ]; then
             #This is where init.tcl is located to avoid the initial warning when running tclsh

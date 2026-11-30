@@ -275,6 +275,7 @@ archive_binary_files:
       ON_RCLONE=0;
       ENABLE_EOS=0;
       ENABLE_RCLONE=0;
+      copy_error=0;
     - if echo "$BIN_PATH" | grep -q "^/eos/"; then
         ON_EOS=1;
         ENABLE_EOS=1;
@@ -306,8 +307,7 @@ archive_binary_files:
             for KINIT_TRY in 1 2 3; do
               kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
               if [ "$KINIT_TRY" -eq 3 ]; then
-                echo "Hog-CI(warning) - kinit failed after 3 attempts, disabling EOS.";
-                ENABLE_EOS=0;
+                exit 1;
               else
                 echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
                 sleep 2;
@@ -334,7 +334,6 @@ archive_binary_files:
           fi;
         fi;
       fi;
-    - copy_error=0
     - if [ "${HOG_USE_DOXYGEN}" = "1" ] && [ "${BIN_PATH}" ]; then
         if [ -d Doc/html ]; then
           if [ $ON_EOS -eq 1 ] && [ $ENABLE_EOS -eq 1 ]; then

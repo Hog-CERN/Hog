@@ -304,9 +304,10 @@ archive_binary_files:
             echo "defined.";
           fi;
           if command -v kinit &> /dev/null; then
-            for KINIT_TRY in 1 2 3; do
+            for KINIT_TRY in 1 2 3 4 5; do
               kinit "$EOS_USER@CERN.CH" <<< "$EOS_PASSWORD" && break;
-              if [ "$KINIT_TRY" -eq 3 ]; then
+              if [ "$KINIT_TRY" -eq 5 ]; then
+                echo "Hog-CI(Error) - kinit failed after 5 attempts, it will be impossible to upload the artifacts.";
                 exit 1;
               else
                 echo "Hog-CI(info) - kinit attempt $KINIT_TRY failed, retrying...";
@@ -334,6 +335,7 @@ archive_binary_files:
           fi;
         fi;
       fi;
+    - copy_error=0
     - if [ "${HOG_USE_DOXYGEN}" = "1" ] && [ "${BIN_PATH}" ]; then
         if [ -d Doc/html ]; then
           if [ $ON_EOS -eq 1 ] && [ $ENABLE_EOS -eq 1 ]; then

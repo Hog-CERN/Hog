@@ -6155,6 +6155,9 @@ proc ImportGHDL {project_name repo_path simset_name simset_dict {ext_path ""}} {
   PrintFileContent $import_log
 }
 
+
+
+
 proc LaunchGHDL {project_name repo_path simset_name simset_dict {ext_path ""}} {
   set top_sim ""
   # Setting Simulation Properties
@@ -6200,6 +6203,41 @@ proc LaunchGHDL {project_name repo_path simset_name simset_dict {ext_path ""}} {
   }
 
   cd $repo_path
+}
+
+# @brief Run an IDE command line in a child process and return its exit code (migrated from launch.tcl)
+#
+# Libero's SCRIPT_ARGS: syntax does not survive exec, so its command goes through a temporary shell script.
+#
+# @param[in] cmd The full IDE command line, as built from GetIDECommand
+# @return        The exit code of the IDE, 0 on success
+proc LaunchIDE {cmd} {
+  set libero_script ""
+  if {[string first libero $cmd] >= 0} {
+    set libero_script [file normalize "launch-libero-hog.sh"]
+    set fh [open $libero_script w]
+    puts $fh "#!/bin/sh"
+    puts $fh $cmd
+    close $fh
+    set cmd "sh $libero_script"
+  }
+
+  set ret [catch {exec -ignorestderr {*}$cmd >@ stdout 2>@ stderr} result opts]
+  if {$libero_script ne ""} {
+    file delete $libero_script
+  }
+  if {$ret == 0} {
+    return 0
+  }
+
+  # A child that ran and failed gives {CHILDSTATUS pid code}; anything else (killed, not executable) is 1
+  set code 1
+  set ec [dict get $opts -errorcode]
+  if {[lindex $ec 0] eq "CHILDSTATUS"} {
+    set code [lindex $ec 2]
+  }
+  Msg CriticalWarning "IDE returned an error state (exit code $code): $result"
+  return $code
 }
 
 # @brief Launch the Implementation, for the current IDE and project

@@ -161,29 +161,10 @@ if {$NO_DIRECTIVE_FOUND == 1} {
           exit $ret
         }
 
-        if {[string first libero $cmd] >= 0} {
-          # The SCRIPT_ARGS: flag of libero makes tcl crazy...
-          # Let's pipe the command into a shell script and remove it later
-          set libero_script [open "launch-libero-hog.sh" w]
-          puts $libero_script "#!/bin/sh"
-          puts $libero_script $cmd
-          close $libero_script
-          set cmd "sh launch-libero-hog.sh"
-        }
-
-        set ret [catch {exec -ignorestderr {*}$cmd >@ stdout 2>@ stderr} result]
-
-        if {$ret != 0} {
-          Msg Error "IDE returned an error state: $result"
-        } else {
+        set ret [LaunchIDE $cmd]
+        if {$ret == 0} {
           Msg Info "All done."
-          exit 0
         }
-
-        if {[string first libero $cmd] >= 0} {
-          file delete "launch-libero-hog.sh"
-        }
-
         exit $ret
       }
 
@@ -628,29 +609,10 @@ if {$cmd == -1} {
     exit $ret
   }
 
-  if {[string first libero $cmd] >= 0} {
-    # The SCRIPT_ARGS: flag of libero makes tcl crazy...
-    # Let's pipe the command into a shell script and remove it later
-    set libero_script [open "launch-libero-hog.sh" w]
-    puts $libero_script "#!/bin/sh"
-    puts $libero_script $cmd
-    close $libero_script
-    set cmd "sh launch-libero-hog.sh"
-  }
-
-  set ret [catch {exec -ignorestderr {*}$cmd >@ stdout 2>@ stderr} result]
-
-  if {$ret != 0} {
-    Msg Error "IDE returned an error state: $result"
-  } else {
+  set ret [LaunchIDE $cmd]
+  if {$ret == 0} {
     Msg Info "All done."
-    exit 0
   }
-
-  if {[string first libero $cmd] >= 0} {
-    file delete "launch-libero-hog.sh"
-  }
-
   exit $ret
 }
 

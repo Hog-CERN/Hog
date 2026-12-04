@@ -101,6 +101,10 @@ proc InitProject {{vitis_only 0}} {
       # This is due to simulations in project with NoC
       # tclint-disable-next-line line-length
       set_msg_config -suppress -id {Vivado 12-23660} -string {{ERROR: [Vivado 12-23660] Simulation is not supported for the target language VHDL when design contains NoC (Network-on-Chip) blocks} }
+
+      if {[info exists ::env(HOG_BOARD_REPO)] && $::env(HOG_BOARD_REPO) ne "" && [file isdirectory $::env(HOG_BOARD_REPO)]} {
+        set_param board.repoPaths $::env(HOG_BOARD_REPO)
+      }
     }
     # Create project
     create_project -force [file tail $globalSettings::DESIGN] $globalSettings::build_dir -part $globalSettings::PART

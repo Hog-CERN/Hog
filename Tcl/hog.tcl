@@ -4527,16 +4527,22 @@ proc GetRepoVersions {proj_dir repo_path {ext_path ""} {sim 0}} {
   }
 
   cd $repo_path
-  # Check cleanliness only for the files that belong to this project
+  # Check cleanliness only for the files that belong to this project.
+  # The superproject does not track the files inside a git submodule, so the clean check is run on the
+  # submodules that contain project files: a stale (checked out at a commit other than the one recorded in the
+  # superproject) or modified submodule makes the project dirty, nested submodules included.
+  # --ignore-submodules=untracked ignores untracked files inside the submodules, as --untracked-files=no does
+  # for the superproject, and overrides any submodule ignore setting in .gitmodules or .git/config.
+  set project_paths [GetSubmodulePaths $repo_path $project_files]
   set dirty ""
   # if {[OS] == "windows"} {
   #   set chunk_size 10
-  #   for {set i 0} {$i < [llength $project_files]} {incr i $chunk_size} {
-  #     set chunk [lrange $project_files $i [expr {$i + $chunk_size - 1}]]
-  #     append dirty [Git "status --untracked-files=no --porcelain" $chunk]
+  #   for {set i 0} {$i < [llength $project_paths]} {incr i $chunk_size} {
+  #     set chunk [lrange $project_paths $i [expr {$i + $chunk_size - 1}]]
+  #     append dirty [Git "status --untracked-files=no --ignore-submodules=untracked --porcelain" $chunk]
   #   }
   # } else {
-  append dirty [Git "status --untracked-files=no --porcelain" $project_files]
+  append dirty [Git "status --untracked-files=no --ignore-submodules=untracked --porcelain" $project_paths]
   # }
 
   if {$dirty eq ""} {
@@ -4594,6 +4600,53 @@ proc GetRepoVersions {proj_dir repo_path {ext_path ""} {sim 0}} {
     $cheby_hash $cheby_ver]
 }
 
+## @brief Replace the files that are inside a git submodule with the path of that submodule
+#
+# The superproject does not track the files inside a submodule: git commands run in the superproject
+# (e.g. log or status) must be given the submodule path instead. Only the submodules listed in the .gitmodules
+# file of the repository are considered: a file in a nested submodule is mapped to the top-level submodule
+# that contains it.
+#
+# @param[in] repo_path top path of the repository
+# @param[in] files     list of files or directories, absolute or relative to repo_path
+#
+# @return the list of files, where every file inside a submodule is replaced by the submodule path, relative
+#         to repo_path, without duplicates. The other files are returned unchanged.
+#
+proc GetSubmodulePaths {repo_path files} {
+  set submodules {}
+  if {[file exists "$repo_path/.gitmodules"]} {
+    lassign [GitRet [list config --file "$repo_path/.gitmodules" --get-regexp {^submodule\..*\.path$}]] status result
+    if {$status == 0} {
+      foreach line [split $result "\n"] {
+        if {[regexp {^\S+\s+(.+)$} [string trim $line] -> module]} {
+          lappend submodules [string trimright $module "/"]
+        }
+      }
+    } elseif {$result ne ""} {
+      # git config returns 1 without output when no submodule path is set
+      Msg Warning "Something went wrong while trying to find submodules: $result"
+    }
+  }
+
+  set paths [dict create]
+  foreach f $files {
+    set rel_f $f
+    if {[string first "$repo_path/" $f] == 0} {
+      set rel_f [string range $f [string length "$repo_path/"] end]
+    }
+    set p $f
+    foreach module $submodules {
+      if {$rel_f eq $module || [string first "$module/" $rel_f] == 0} {
+        set p $module
+        break
+      }
+    }
+    dict set paths $p 1
+  }
+  return [dict keys $paths]
+}
+
 ## @brief Get git SHA of a subset of list file
 #
 # @param[in] path the file/path or list of files/path the git SHA should be evaluated from. If is not set, use the current path
@@ -4615,34 +4668,8 @@ proc GetSHA {{path ""}} {
   # Get repository top level
   set repo_path [lindex [Git {rev-parse --show-toplevel}] 0]
   cd $repo_path
-  set paths {}
-  # Retrieve the list of submodules in the repository
-  foreach f $path {
-    set file_in_module 0
-    if {[file exists .gitmodules]} {
-      lassign [GitRet "config --file .gitmodules --get-regexp path"] status result
-      if {$status == 0} {
-        set submodules [split $result "\n"]
-      } else {
-        set submodules ""
-        Msg Warning "Something went wrong while trying to find submodules: $result"
-      }
-
-      foreach mod $submodules {
-        set module [lindex $mod 1]
-        if {[string first "$repo_path/$module" $f] == 0} {
-          # File is in a submodule. Append
-          set file_in_module 1
-          lappend paths "$module"
-          break
-        }
-      }
-    }
-    if {$file_in_module == 0} {
-      #File is not in a submodule
-      lappend paths $f
-    }
-  }
+  # Files in a submodule are replaced by the submodule path, as the superproject does not track them
+  set paths [GetSubmodulePaths $repo_path $path]
 
   lassign [GitRet {log --format=%h --abbrev=7 -1} $paths] status result
   if {$status == 0} {

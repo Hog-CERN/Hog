@@ -397,9 +397,9 @@ if {[IsXilinx] || [IsSynplify] || [IsDiamond]} {
 
   if {$use_cheby == 1} {
     binary scan [binary format H* [string map {{'} {}} $cheby_ver]] B32 bits
-    set_parameter -name CHEBY_VER $bits
+    set_parameter -name [HogGenericName CHEBY_VER $hog_generic_prefix] $bits
     binary scan [binary format H* [string map {{'} {}} $cheby_hash]] B32 bits
-    set_parameter -name CHEBY_SHA $bits
+    set_parameter -name [HogGenericName CHEBY_SHA $hog_generic_prefix] $bits
   }
 
   #set project specific lists

@@ -34,9 +34,5 @@ remove_gui_custom_commands -quiet Hog_sim
 create_gui_custom_command -name Hog_sim -description "Recreate hog sim list files (overwrites the old ones)" -show_on_toolbar -toolbar_icon $hog_path/images/hog_sim.png -command "if {\[info exists env(HOG_EXTERNAL_PATH)\]} {set argv \[list \"-recreate_sim\" \"-force\"\  \"-ext_path\" \"\$env(HOG_EXTERNAL_PATH)\"]} else { set argv \[list \"-recreate_sim\" \"-force\"\] }; set proj_file \[get_property DIRECTORY \[current_project\]\]; set index \[string last \"Projects/\" \$proj_file\]; set index \[expr \$index - 2\]; set repo_path \[string range \$proj_file 0 \$index\]; source -notrace \$repo_path/Hog/Tcl/utils/check_list_files.tcl; set argv \[list\]"
 
 # Re-apply the message rules of Top/<project>/msg_rules.conf to the open project
-set msg_icon $hog_path/images/hog_msg.png
-if {![file exists $msg_icon]} {
-  set msg_icon $hog_path/images/hog_check.png
-}
 remove_gui_custom_commands -quiet Hog_msgRules
-create_gui_custom_command -name Hog_msgRules -description "Re-apply the message rules of msg_rules.conf to the open project" -show_on_toolbar -toolbar_icon $msg_icon -command "set proj_file \[get_property DIRECTORY \[current_project\]\]; set index \[string last \"Projects/\" \$proj_file\]; set index \[expr \$index - 2\]; set repo_path \[string range \$proj_file 0 \$index\]; source -notrace \$repo_path/Hog/Tcl/tools/vivado/msg_rules_refresh.tcl"
+create_gui_custom_command -name Hog_msgRules -description "Re-apply the message rules of msg_rules.conf to the open project" -show_on_toolbar -toolbar_icon $hog_path/images/hog_msg.png -command "set proj_file \[get_property DIRECTORY \[current_project\]\]; set index \[string last \"Projects/\" \$proj_file\]; set index \[expr \$index - 2\]; set repo_path \[string range \$proj_file 0 \$index\]; source -notrace \$repo_path/Hog/Tcl/tools/vivado/msg_rules_refresh.tcl"

@@ -105,6 +105,11 @@ proc InitProject {{vitis_only 0}} {
     # Create project
     create_project -force [file tail $globalSettings::DESIGN] $globalSettings::build_dir -part $globalSettings::PART
     file mkdir "$globalSettings::build_dir/[file tail $globalSettings::DESIGN].gen/sources_1"
+    if {[IsVivado]} {
+      # Store the message rules of Top/<project>/msg_rules.conf in the new project
+      source $globalSettings::tcl_path/tools/vivado/msg_rules.tcl
+      Tools::Vivado::MsgRules::ApplyAtCreate $globalSettings::top_path $globalSettings::build_dir
+    }
     if {[IsVersal $globalSettings::PART]} {
       Msg Info "This project uses a Versal device."
     }

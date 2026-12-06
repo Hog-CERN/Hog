@@ -65,6 +65,8 @@ namespace eval Tools::Vivado {
 
   #Add vivado-only commands
   source [file join [file dirname [info script]] commands.tcl]
+  # Per-project Vivado message rules (Top/<project>/msg_rules.conf)
+  source [file join [file dirname [info script]] msg_rules.tcl]
 
   proc Launch {} {
     set script [Launcher::Get script]
@@ -147,6 +149,8 @@ namespace eval Tools::Vivado {
     } else {
       FlowControl::Produce PROJECT_OPEN
       FlowControl::Produce PROJECT_CREATED "[CurrentProject::Get project_file]"
+      # Store the message rules of Top/<project>/msg_rules.conf in the new project
+      MsgRules::ApplyAtCreate [file join [Repo::Get top_path] [CurrentProject::Get project_name]] [CurrentProject::Get build_dir]
     }
 
     set obj [get_projects [file tail [CurrentProject::Get design]]]

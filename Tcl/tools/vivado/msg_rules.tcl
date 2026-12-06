@@ -35,6 +35,11 @@
 #   - from the Hog_msgRules button in the Vivado GUI, which also removes from
 #     the project the rules deleted from msg_rules.conf.
 #
+# After synthesis and after implementation, an audit log next to runme.log
+# (msg_rules_synth.log, msg_rules_impl.log, also copied to bin/) lists the
+# rules, the messages they changed, the rules that changed nothing and the
+# remaining errors and warnings.
+#
 # Vivado message rules apply to the whole project, so a rule affects every run
 # whatever its section: the sections only group the rules in the audit logs.
 #
@@ -94,10 +99,12 @@ namespace eval Tools::Vivado::MsgRules {
   # A line that cannot be used is reported as a critical warning and skipped.
   #
   # @param[in] conf_file  Path of the msg_rules.conf file.
+  # @param[in] quiet      If 1, do not report the lines that cannot be used,
+  #                       e.g. because they were already reported in this run.
   #
   # @return  A list of rules, each a dict with keys id, action, scope, desc,
   #          phase (synth or impl) and line.
-  proc ParseConf {conf_file} {
+  proc ParseConf {conf_file {quiet 0}} {
     variable actions
     set fp [open $conf_file r]
     set lines [split [read $fp] "\n"]
@@ -120,15 +127,15 @@ namespace eval Tools::Vivado::MsgRules {
       if {[regexp {^\[\s*([^\]]*?)\s*\]$} $trimmed -> section]} {
         set phase [_Phase $section]
         if {$phase eq ""} {
-          Msg CriticalWarning "$tail:$n: unknown section \[$section\], use \[synthesis\] or \[implementation\].\
-                               The rules in this section are ignored."
+          _Problem $quiet "$tail:$n: unknown section \[$section\], use \[synthesis\] or \[implementation\].\
+                           The rules in this section are ignored."
         }
         continue
       }
 
       if {$phase eq ""} {
         if {$section eq ""} {
-          Msg CriticalWarning "$tail:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored: $trimmed"
+          _Problem $quiet "$tail:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored: $trimmed"
         }
         continue
       }
@@ -140,18 +147,18 @@ namespace eval Tools::Vivado::MsgRules {
       set desc   [string trim [join [lrange $fields 3 end] "|"]]
 
       if {[llength $fields] < 2 || $id eq ""} {
-        Msg CriticalWarning "$tail:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored: $trimmed"
+        _Problem $quiet "$tail:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored: $trimmed"
         continue
       }
       if {![dict exists $actions $action]} {
-        Msg CriticalWarning "$tail:$n: unknown action \"$action\", use one of: [join [dict keys $actions] {, }]. Rule ignored."
+        _Problem $quiet "$tail:$n: unknown action \"$action\", use one of: [join [dict keys $actions] {, }]. Rule ignored."
         continue
       }
 
       set key "$id\t$scope"
       if {[dict exists $seen $key] && [dict get $seen $key] ne $action} {
-        Msg CriticalWarning "$tail:$n: [_RuleText $id $scope] already has the action \"[dict get $seen $key]\".\
-                             Vivado message rules apply to the whole project, so the action \"$action\" is ignored."
+        _Problem $quiet "$tail:$n: [_RuleText $id $scope] already has the action \"[dict get $seen $key]\".\
+                         Vivado message rules apply to the whole project, so the action \"$action\" is ignored."
         continue
       }
       dict set seen $key $action
@@ -159,6 +166,14 @@ namespace eval Tools::Vivado::MsgRules {
       lappend rules [dict create id $id action $action scope $scope desc $desc phase $phase line $n]
     }
     return $rules
+  }
+
+
+  ## @brief Report a line of msg_rules.conf that cannot be used, unless @a quiet.
+  proc _Problem {quiet msg} {
+    if {!$quiet} {
+      Msg CriticalWarning $msg
+    }
   }
 
 
@@ -312,15 +327,18 @@ namespace eval Tools::Vivado::MsgRules {
 
   ## @brief Read the rules of a project.
   #
+  # @param[in] top_dir  The project folder in Top/.
+  # @param[in] quiet    If 1, do not report the lines that cannot be used.
+  #
   # @return  A list {found rules}: found is 0 when the project has no
   #          msg_rules.conf, rules the parsed rules without duplicates.
-  proc _Load {top_dir} {
+  proc _Load {top_dir {quiet 0}} {
     set conf_file [ConfFile $top_dir]
     if {![file exists $conf_file]} {
       Msg Debug "No $conf_file, no Vivado message rules to apply."
       return [list 0 [list]]
     }
-    return [list 1 [_Unique [ParseConf $conf_file]]]
+    return [list 1 [_Unique [ParseConf $conf_file $quiet]]]
   }
 
 
@@ -417,6 +435,225 @@ namespace eval Tools::Vivado::MsgRules {
     Msg Info "Vivado message rules refreshed from [ConfFile $top_dir]: $n applied, [llength $removed] removed.\
               They apply from the next synthesis or implementation run."
     return $n
+  }
+
+
+  ## @brief Return the rule matching a message of runme.log, or "" if none.
+  #
+  # Rules with a scope are tried first, as they are the more specific ones.
+  #
+  # @param[in] rules  The rules.
+  # @param[in] id     The message ID.
+  # @param[in] line   The whole message, searched for the scope.
+  proc _Match {rules id line} {
+    foreach scoped {1 0} {
+      foreach rule $rules {
+        set scope [dict get $rule scope]
+        if {[dict get $rule id] ne $id || ($scope ne "") != $scoped} {
+          continue
+        }
+        if {$scope eq "" || [string first $scope $line] >= 0} {
+          return $rule
+        }
+      }
+    }
+    return ""
+  }
+
+
+  ## @brief Find in the log of a run what the rules changed, and what is left.
+  #
+  # A message is counted as changed by a rule when it matches the rule and has
+  # the severity the rule sets. A matching message with another severity, e.g.
+  # because Vivado refused the rule, is counted with the remaining ones.
+  # Suppressed messages are not in the log, so they cannot be counted.
+  #
+  # @param[in] rules    The rules.
+  # @param[in] run_log  The runme.log of the run.
+  #
+  # @return  A dict with keys:
+  #            found      0 if the log could not be read
+  #            changed    rule key -> list of {line_number message}
+  #            remaining  ERROR, CRITICAL WARNING, WARNING -> list of {line_number message}
+  proc Audit {rules run_log} {
+    variable actions
+    set changed [dict create]
+    foreach rule $rules {
+      dict set changed [_Key $rule] [list]
+    }
+    set remaining [dict create ERROR [list] {CRITICAL WARNING} [list] WARNING [list]]
+
+    if {![file exists $run_log] || [catch {open $run_log r} fp]} {
+      return [dict create found 0 changed $changed remaining $remaining]
+    }
+    set n 0
+    while {[gets $fp line] >= 0} {
+      incr n
+      if {![regexp {^(INFO|WARNING|CRITICAL WARNING|ERROR): \[([^\]]+)\]} $line -> severity id]} {
+        continue
+      }
+      set rule [_Match $rules $id $line]
+      if {$rule ne "" && [dict get $actions [dict get $rule action]] eq $severity} {
+        dict lappend changed [_Key $rule] [list $n $line]
+      } elseif {$severity ne "INFO"} {
+        dict lappend remaining $severity [list $n $line]
+      }
+    }
+    close $fp
+    return [dict create found 1 changed $changed remaining $remaining]
+  }
+
+
+  ## @brief Write the audit log of a run.
+  #
+  # Lists the rules of this phase, plus the rules of the other phase that
+  # changed messages in this run, then the changed messages, the rules that
+  # changed nothing, the remaining errors and warnings, and a summary.
+  #
+  # @param[in] log_file   The audit log to write.
+  # @param[in] phase      synth or impl.
+  # @param[in] conf_file  The msg_rules.conf the rules come from.
+  # @param[in] run_log    The runme.log of the run.
+  # @param[in] rules      The rules.
+  # @param[in] audit      The result of Audit.
+  proc _WriteReport {log_file phase conf_file run_log rules audit} {
+    set changed   [dict get $audit changed]
+    set remaining [dict get $audit remaining]
+    set rule_line [string repeat "=" 100]
+    set sep_line  [string repeat "-" 100]
+    set row       "%-24s %-8s %7s  %-24s %s"
+
+    set shown [list]
+    foreach rule $rules {
+      if {[dict get $rule phase] eq $phase || [llength [dict get $changed [_Key $rule]]] > 0} {
+        lappend shown $rule
+      }
+    }
+
+    set fp [open $log_file w]
+    puts $fp $rule_line
+    puts $fp "VIVADO MESSAGE RULES - [expr {$phase eq "impl" ? "IMPLEMENTATION" : "SYNTHESIS"}]\
+              - [clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S}]"
+    puts $fp "Rules:   $conf_file"
+    puts $fp "Run log: $run_log"
+    puts $fp $rule_line
+    if {![dict get $audit found]} {
+      puts $fp "\n$run_log could not be read: the messages of this run were not checked."
+    }
+
+    puts $fp "\nRULES\n$sep_line"
+    puts $fp [format $row ID ACTION CHANGED SCOPE DESCRIPTION]
+    foreach rule $shown {
+      set scope [dict get $rule scope]
+      if {$scope eq ""} {
+        set scope "-"
+      }
+      if {[dict get $rule action] eq "suppress"} {
+        set n "-"
+      } else {
+        set n [llength [dict get $changed [_Key $rule]]]
+      }
+      puts $fp [format $row [dict get $rule id] [dict get $rule action] $n $scope [dict get $rule desc]]
+    }
+    puts $fp "CHANGED: messages of this run whose severity the rule changed. Suppressed messages are not in the run log."
+
+    puts $fp "\nCHANGED MESSAGES\n$sep_line"
+    set n_changed 0
+    foreach rule $shown {
+      set messages [dict get $changed [_Key $rule]]
+      if {[llength $messages] == 0} {
+        continue
+      }
+      incr n_changed [llength $messages]
+      puts $fp "\n[_RuleText [dict get $rule id] [dict get $rule scope]] [dict get $rule action]:\
+                [llength $messages] message(s) - [dict get $rule desc]"
+      foreach message $messages {
+        lassign $message line_number text
+        puts $fp "  runme.log:$line_number: $text"
+      }
+    }
+    if {$n_changed == 0} {
+      puts $fp "  (none)"
+    }
+
+    puts $fp "\nRULES THAT CHANGED NOTHING IN THIS RUN (no longer needed?)\n$sep_line"
+    set n_unused 0
+    foreach rule $shown {
+      if {[dict get $rule action] ne "suppress" && [llength [dict get $changed [_Key $rule]]] == 0} {
+        incr n_unused
+        puts $fp "  [_RuleText [dict get $rule id] [dict get $rule scope]] [dict get $rule action]\
+                  (msg_rules.conf:[dict get $rule line]) - [dict get $rule desc]"
+      }
+    }
+    if {$n_unused == 0} {
+      puts $fp "  (none)"
+    }
+
+    foreach {severity title} {ERROR "REMAINING ERRORS" {CRITICAL WARNING} "REMAINING CRITICAL WARNINGS" WARNING "REMAINING WARNINGS"} {
+      puts $fp "\n$title\n$sep_line"
+      set messages [dict get $remaining $severity]
+      if {[llength $messages] == 0} {
+        puts $fp "  (none)"
+      }
+      foreach message $messages {
+        lassign $message line_number text
+        puts $fp "  runme.log:$line_number: $text"
+      }
+    }
+
+    puts $fp "\n$rule_line\nSUMMARY\n$sep_line"
+    puts $fp [format "  Messages changed by the rules:  %d" $n_changed]
+    puts $fp [format "  Rules that changed nothing:     %d" $n_unused]
+    puts $fp [format "  Remaining errors:               %d" [llength [dict get $remaining ERROR]]]
+    puts $fp [format "  Remaining critical warnings:    %d" [llength [dict get $remaining {CRITICAL WARNING}]]]
+    puts $fp [format "  Remaining warnings:             %d" [llength [dict get $remaining WARNING]]]
+    puts $fp $rule_line
+    close $fp
+  }
+
+
+  ## @brief Write the audit log of a run, next to its runme.log.
+  #
+  # The log is called msg_rules_synth.log or msg_rules_impl.log. Problems in
+  # msg_rules.conf are not reported again: the run already did when it applied
+  # the rules.
+  #
+  # @param[in] top_dir  The project folder in Top/.
+  # @param[in] phase    synthesis or implementation.
+  # @param[in] run_dir  The folder of the run, containing runme.log.
+  # @param[in] dst_dir  If not empty, the bin/ folder of the project: the log is
+  #                     also copied to its reports/ folder.
+  #
+  # @return  The path of the audit log, or "" if there is none.
+  proc Report {top_dir phase run_dir {dst_dir ""}} {
+    lassign [_Load $top_dir 1] found rules
+    if {!$found} {
+      return ""
+    }
+    set phase    [_Phase $phase]
+    set run_log  [file normalize [file join $run_dir runme.log]]
+    set log_file [file normalize [file join $run_dir msg_rules_$phase.log]]
+    set audit    [Audit $rules $run_log]
+    if {[catch {_WriteReport $log_file $phase [ConfFile $top_dir] $run_log $rules $audit} err]} {
+      Msg Warning "Cannot write the Vivado message rules audit log $log_file: $err"
+      return ""
+    }
+    if {$dst_dir ne ""} {
+      catch {
+        file mkdir [file join $dst_dir reports]
+        file copy -force $log_file [file join $dst_dir reports]
+      }
+    }
+
+    set n_changed 0
+    dict for {key messages} [dict get $audit changed] {
+      incr n_changed [llength $messages]
+    }
+    set remaining [dict get $audit remaining]
+    Msg Info "Vivado message rules changed $n_changed message(s) in this run. Remaining:\
+              [llength [dict get $remaining ERROR]] error(s), [llength [dict get $remaining {CRITICAL WARNING}]] critical warning(s),\
+              [llength [dict get $remaining WARNING]] warning(s). Audit log: $log_file"
+    return $log_file
   }
 
 

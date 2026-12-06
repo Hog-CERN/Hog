@@ -266,6 +266,27 @@ namespace eval ::Tools::Vivado::MsgRules {
   }
 
 
+  ## @brief Set rules in Vivado, the rules without a scope first.
+  #
+  # When several rules change the severity of a message, Vivado uses the one
+  # set last. Setting the rules with a scope last makes them win over the rules
+  # without one, whatever their order in msg_rules.conf. A suppression always
+  # wins, whatever the order.
+  #
+  # @return  The number of rules Vivado accepted.
+  proc _ConfigureAll {rules} {
+    set n 0
+    foreach with_scope {0 1} {
+      foreach rule $rules {
+        if {([dict get $rule scope] ne "") == $with_scope} {
+          incr n [_Configure $rule]
+        }
+      }
+    }
+    return $n
+  }
+
+
   ## @brief Remove one rule from Vivado.
   #
   # Vivado only resets a rule given with the same qualifiers it was set with,
@@ -383,10 +404,7 @@ namespace eval ::Tools::Vivado::MsgRules {
       return 0
     }
     _QuietReplace
-    set n 0
-    foreach rule $rules {
-      incr n [_Configure $rule]
-    }
+    set n [_ConfigureAll $rules]
     _WriteState $build_dir $rules
     Msg Info "Applied $n Vivado message rule(s) from [ConfFile $top_dir]."
     return $n
@@ -406,10 +424,7 @@ namespace eval ::Tools::Vivado::MsgRules {
   # @return  The number of rules applied.
   proc ApplyInRun {top_dir build_dir phase} {
     lassign [_Load $top_dir] found rules
-    set n 0
-    foreach rule $rules {
-      incr n [_Configure $rule]
-    }
+    set n [_ConfigureAll $rules]
 
     set removed [list]
     foreach key [_Removed $build_dir $rules] {
@@ -452,10 +467,7 @@ namespace eval ::Tools::Vivado::MsgRules {
       lassign [split $key "\t"] id scope action
       _Reset $id $scope $action
     }
-    set n 0
-    foreach rule $rules {
-      incr n [_Configure $rule]
-    }
+    set n [_ConfigureAll $rules]
     _WriteState $build_dir $rules
 
     Msg Info "Vivado message rules refreshed from [ConfFile $top_dir]: $n applied, [llength $removed] removed.\

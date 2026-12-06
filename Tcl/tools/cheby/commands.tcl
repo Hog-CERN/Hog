@@ -31,7 +31,7 @@ Commands::UpdateCommand TOOL.CHEBY {
     {dst_dir.arg ""    "Destination folder for the traceability copies (default is in the ./bin folder)."}
     {profile.arg "all" "Only process the .chb lines whose profile= property matches, e.g. hdl, sw, doc."}
     {tool.arg    ""    "Path to the cheby executable. Defaults to \$HOG_CHEBY_TOOL, then to cheby from PATH."}
-    {strict            "Report any mismatch or missing artefact as an error rather than a critical warning."}
+    {strict            "Report any mismatch or missing artefact as an error rather than a critical warning, and fail when the cheby executable cannot be run."}
     {verbose           "If set, launch the script in verbose mode."}
   }
   script { Tools::Cheby::Run }

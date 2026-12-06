@@ -502,7 +502,8 @@ PATH=/usr/local/bin:/usr/bin:/bin:\$PATH $inner"
   #                         -profile <name>  only process the lines whose
   #                                          `profile=` matches (default "all")
   #                         -tool <path>     cheby executable to invoke
-  #                         -strict <0|1>    report mismatches as errors
+  #                         -strict <0|1>    report mismatches as errors, and
+  #                                          fail when cheby cannot be run
   #                         -verbose <0|1>   print the expanded command lines
   #                         -version <ver>   cheby list-set version, for the log
   #                         -sha <sha>       cheby list-set SHA, for the log
@@ -524,7 +525,8 @@ PATH=/usr/local/bin:/usr/bin:/bin:\$PATH $inner"
 
     lassign [ExecRet $tool --version] ret tool_msg
     if {$ret != 0} {
-      if {$generate} {
+      # In strict mode (e.g. in CI) a check that cannot run must not pass
+      if {$generate || $strict} {
         Msg Error "Cannot run cheby: '$tool' not found or not working: $tool_msg"
         return 1
       }

@@ -63,6 +63,12 @@ if {[IsXilinx]} {
 
 set group_name [GetGroupName $proj_dir "$tcl_path/../.."]
 
+if {[IsVivado]} {
+  # Apply the message rules of Top/<project>/msg_rules.conf again, so that changes to it apply to this run
+  source $tcl_path/tools/vivado/msg_rules.tcl
+  Tools::Vivado::MsgRules::ApplyInRun [file normalize $tcl_path/../../Top/$group_name/$proj_name] $proj_dir implementation
+}
+
 #number of threads
 set maxThreads [GetMaxThreads [file normalize $tcl_path/../../Top/$group_name/$proj_name]]
 

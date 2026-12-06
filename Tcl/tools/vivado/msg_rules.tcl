@@ -51,7 +51,7 @@
 namespace eval ::Tools::Vivado::MsgRules {
   # Hog's Msg is not loaded when the GUI button sources this file
   if {[info commands ::Msg] eq ""} {
-    proc Msg {level msg} {
+    proc Msg {level msg {title ""}} {
       if {$level ne "Debug"} {
         puts "[string toupper $level]: $msg"
       }
@@ -136,7 +136,7 @@ namespace eval ::Tools::Vivado::MsgRules {
 
       if {$phase eq ""} {
         if {$section eq ""} {
-          _Problem $quiet "$tail:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored: $trimmed"
+          _Problem $quiet "$tail:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored." [list $trimmed]
         }
         continue
       }
@@ -148,7 +148,7 @@ namespace eval ::Tools::Vivado::MsgRules {
       set desc   [string trim [join [lrange $fields 3 end] "|"]]
 
       if {[llength $fields] < 2 || $id eq ""} {
-        _Problem $quiet "$tail:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored: $trimmed"
+        _Problem $quiet "$tail:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored." [list $trimmed]
         continue
       }
       if {![dict exists $actions $action]} {
@@ -158,8 +158,9 @@ namespace eval ::Tools::Vivado::MsgRules {
 
       set key "$id\t$scope"
       if {[dict exists $seen $key] && [dict get $seen $key] ne $action} {
-        _Problem $quiet "$tail:$n: [_RuleText $id $scope] already has the action \"[dict get $seen $key]\".\
-                         Vivado message rules apply to the whole project, so the action \"$action\" is ignored."
+        _Problem $quiet "$tail:$n: an earlier rule has the same message ID and scope with the action\
+                         \"[dict get $seen $key]\". Vivado message rules apply to the whole project, so the action\
+                         \"$action\" is ignored." [list $trimmed]
         continue
       }
       dict set seen $key $action
@@ -171,9 +172,32 @@ namespace eval ::Tools::Vivado::MsgRules {
 
 
   ## @brief Report a line of msg_rules.conf that cannot be used, unless @a quiet.
-  proc _Problem {quiet msg} {
+  proc _Problem {quiet msg {details ""}} {
     if {!$quiet} {
-      Msg CriticalWarning $msg
+      _Say CriticalWarning $msg $details
+    }
+  }
+
+
+  ## @brief Print a message, with the details that name message IDs on the lines after it.
+  #
+  # Vivado matches the ID of a rule anywhere in the text of a message, so a Hog
+  # message naming a message ID would get that ID's rules: a warning about a
+  # w2i rule would become an info, one about a suppress rule would vanish. The
+  # details are therefore printed with puts, which the rules do not filter.
+  #
+  # @param[in] level    The level of Msg.
+  # @param[in] msg      The message, without any message ID.
+  # @param[in] details  The lines naming message IDs, printed after the message.
+  proc _Say {level msg {details ""}} {
+    # Tag the message with the procedure that reports it, as Msg would
+    set caller [lindex [info level -1] 0]
+    if {[string match *_Problem $caller]} {
+      set caller [lindex [info level -2] 0]
+    }
+    Msg $level $msg [string trimleft $caller :]
+    foreach line $details {
+      puts "    $line"
     }
   }
 
@@ -234,7 +258,8 @@ namespace eval ::Tools::Vivado::MsgRules {
       set operation [list -new_severity $severity]
     }
     if {[catch {set_msg_config {*}[_Qualifiers $id $scope] {*}$operation} err]} {
-      Msg CriticalWarning "Vivado refused the message rule \"$action\" for [_RuleText $id $scope]: $err"
+      _Say CriticalWarning "Vivado refused the message rule of line [dict get $rule line] of msg_rules.conf:"\
+        [list "[_RuleText $id $scope]: $action" $err]
       return 0
     }
     return 1
@@ -392,9 +417,9 @@ namespace eval ::Tools::Vivado::MsgRules {
       lappend removed "[_RuleText $id $scope]: $action"
     }
     if {[llength $removed] > 0} {
-      Msg Warning "[llength $removed] Vivado message rule(s) are no longer in [ConfFile $top_dir] but are still stored\
-                   in the project, so they still apply: [join $removed {, }]. Press the Hog_msgRules button in the Vivado GUI,\
-                   or re-create the project, to remove them."
+      _Say Warning "[llength $removed] Vivado message rule(s) are no longer in [ConfFile $top_dir] but are still stored\
+                    in the project, so they still apply. Press the Hog_msgRules button in the Vivado GUI, or re-create\
+                    the project, to remove them:" $removed
     }
 
     if {$found} {

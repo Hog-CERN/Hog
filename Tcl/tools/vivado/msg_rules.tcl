@@ -47,7 +47,8 @@
 # fallback, so that the legacy and the decoupled flow, the run hooks and the
 # GUI button can all source it.
 
-namespace eval Tools::Vivado::MsgRules {
+# Absolute name: vivado.tcl sources this file from inside namespace Tools::Vivado
+namespace eval ::Tools::Vivado::MsgRules {
   # Hog's Msg is not loaded when the GUI button sources this file
   if {[info commands ::Msg] eq ""} {
     proc Msg {level msg} {

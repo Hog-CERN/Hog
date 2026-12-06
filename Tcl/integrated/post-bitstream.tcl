@@ -555,6 +555,13 @@ if {[IsXilinx]} {
   }
 }
 
+if {[IsVivado]} {
+  # Audit log of what the message rules of Top/<project>/msg_rules.conf changed in this run, now including
+  # the messages of write_bitstream. It replaces the one written after implementation.
+  source $tcl_path/tools/vivado/msg_rules.tcl
+  Tools::Vivado::MsgRules::Report [file normalize $repo_path/Top/$group_name/$proj_name] implementation $work_path $dst_dir
+}
+
 
 # Run user post-bitstream file
 set user_post_bitstream_file "./Top/$group_name/$proj_name/post-bitstream.tcl"

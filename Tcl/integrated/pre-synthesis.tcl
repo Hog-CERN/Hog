@@ -121,6 +121,12 @@ cd $repo_path
 
 set group [GetGroupName $proj_dir "$tcl_path/../.."]
 
+if {[IsVivado]} {
+  # Apply the message rules of Top/<project>/msg_rules.conf again, so that changes to it apply to this run
+  source $tcl_path/tools/vivado/msg_rules.tcl
+  Tools::Vivado::MsgRules::ApplyInRun [file normalize $repo_path/Top/$group/$proj_name] $proj_dir synthesis
+}
+
 # Calculating flavour if any
 set flavour [string map {. ""} [file extension $proj_name]]
 if {$flavour != ""} {

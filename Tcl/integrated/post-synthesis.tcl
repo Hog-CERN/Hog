@@ -235,6 +235,12 @@ if {[IsXilinx]} {
   }
 }
 
+if {[IsVivado]} {
+  # Audit log of what the message rules of Top/<project>/msg_rules.conf changed in this run
+  source $tcl_path/tools/vivado/msg_rules.tcl
+  Tools::Vivado::MsgRules::Report [file normalize $repo_path/Top/$group_name/$proj_name] synthesis $work_path $dst_dir
+}
+
 # Run user post-synthesis file
 set user_post_synthesis_file "./Top/$group_name/$proj_name/post-synthesis.tcl"
 if {[file exists $user_post_synthesis_file]} {

@@ -103,6 +103,7 @@ proc InitProject {{vitis_only 0}} {
       set_msg_config -suppress -id {Vivado 12-23660} -string {{ERROR: [Vivado 12-23660] Simulation is not supported for the target language VHDL when design contains NoC (Network-on-Chip) blocks} }
 
       if {[info exists ::env(HOG_BOARD_REPO)] && $::env(HOG_BOARD_REPO) ne "" && [file isdirectory $::env(HOG_BOARD_REPO)]} {
+          Msg Info "Found variable HOG_BOARD_REPO. Setting the Vivado board repository to $::env(HOG_BOARD_REPO)"
         set_param board.repoPaths $::env(HOG_BOARD_REPO)
       }
     }

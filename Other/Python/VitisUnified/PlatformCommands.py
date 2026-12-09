@@ -163,6 +163,10 @@ def ExtractProcsFromXsa(xsa_path, output_file):
     return {'processors': processors}
 
   for proc in HwDesign.get_cells(hierarchical='true', filter='IP_TYPE==PROCESSOR'):
+    # Hard processors (e.g. psu_cortexa53, ps7_cortexa9) are PROCESSOR cells too,
+    # keep only soft processors, as the Vitis Classic flow does
+    if not re.search(r'microblaze|risc', str(proc), re.IGNORECASE):
+      continue
     PrintInfo("Found soft processor in XSA: name=%s, address_tag=%s"
               % (proc.hier_name, proc.address_tag))
     processors.append({

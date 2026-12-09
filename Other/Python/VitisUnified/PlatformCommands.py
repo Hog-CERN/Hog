@@ -298,17 +298,18 @@ def CreatePlatform(platform_options=None, ws_dir=None):
     CheckBspPathLength(ws_dir, name, cpu)
 
     # Extract processor information from XSA before starting the Vitis client,
-    # so HSI does not interfere with the Vitis server session
+    # so HSI does not interfere with the Vitis server session.
+    # The PROC_MAP file is written only after the workspace is set: Vitis refuses
+    # to use a non-empty folder that is not yet a workspace.
+    proc_map_file = os.path.join(ws_dir, "%s.PROC_MAP" % name)
+    processors = []
     if xsa_path and os.path.exists(xsa_path):
       PrintInfo("Opening hardware design to check if proc to cell mapping needs to be extracted for soft processors...")
-      proc_map_file = os.path.join(ws_dir, "%s.PROC_MAP" % name)
       try:
-        result = ExtractProcsFromXsa(xsa_path, proc_map_file)
+        result = ExtractProcsFromXsa(xsa_path, None)
         processors = result.get('processors', [])
         if len(processors) == 0:
           PrintInfo("No soft processors found in XSA (this is normal for hard processors like ARM)")
-        else:
-          PrintInfo("Extracted processor information for %d soft processor(s) to %s" % (len(processors), proc_map_file))
       except Exception as e:
         PrintError("Failed to extract processor information from XSA '%s': %s" % (xsa_path, str(e)))
         return False
@@ -324,6 +325,12 @@ def CreatePlatform(platform_options=None, ws_dir=None):
     client = InitVitisWorkspace(ws_dir)
     if client is None:
       return False
+
+    if processors:
+      with open(proc_map_file, 'w') as f:
+        for proc_info in processors:
+          f.write("%s %s\n" % (proc_info['hier_name'], proc_info['address_tag']))
+      PrintInfo("Extracted processor information for %d soft processor(s) to %s" % (len(processors), proc_map_file))
 
     # Create platform component
     try:

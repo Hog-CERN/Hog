@@ -485,31 +485,8 @@ if {$cmd == -1} {
   }
 
   if {$do_vhdl_ls == 1} {
-    cd $repo_path
-    Msg Info "Creating VHDL-LS configuration file for project $project_name..."
-    set proj_dir $repo_path/Top/$project_name
-    set proj_list_dir $repo_path/Top/$project_name/list
-    set project [file tail $project_name]
-    lassign [GetHogFiles -list_files {.src} $proj_list_dir $repo_path] libraries
-    set toml_file [open "vhdl_ls_$project.toml" w]
-    puts $toml_file "\[libraries\]"
-    dict for {lib source_files} $libraries {
-      puts $toml_file "[file rootname $lib].files = \["
-      foreach source_file $source_files {
-        if {
-          [file extension $source_file] == ".vhd"
-          || [file extension $source_file] == ".vhdl"
-        } {
-          # puts [Relative $repo_path $source_file ]
-          puts $toml_file "\'[Relative $repo_path $source_file]\',"
-        }
-      }
-      puts $toml_file "\]\n"
-    }
-    close $toml_file
-    Msg Info "VHDL-LS TOML File created: vhdl_ls_$project.toml"
-    Msg Info \
-      "You can copy the content of this file into your VHDL-LS configuration vhdl_ls.toml, to import all Hog libraries."
+    source $tcl_path/utils/vhdl_ls.tcl
+    CreateVhdlLsConfig $repo_path $project_name $options(all) $ext_path
     exit 0
   }
 

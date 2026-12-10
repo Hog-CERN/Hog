@@ -236,10 +236,12 @@ set default_commands {
   }
 
   \^VHDL(-?LS)?$ {#proj
+    set allow_empty_proj 1
     set do_vhdl_ls 1
   # NAME: VHDL-LS or VHDL
-  # DESCRIPTION: Create a VHDL-LS configuration file for the chosen project.
-  # OPTIONS: verbose
+  # DESCRIPTION: Create a VHDL-LS configuration file for the chosen project. Without a project, create vhdl_ls.toml\
+  for all the projects (test projects only with -all).
+  # OPTIONS: all, ext_path.arg, verbose
   }
 
   \^COCOTB$ {#proj

@@ -486,7 +486,7 @@ if {$cmd == -1} {
 
   if {$do_vhdl_ls == 1} {
     source $tcl_path/utils/vhdl_ls.tcl
-    CreateVhdlLsConfig $repo_path $project_name $options(all) $ext_path
+    CreateVhdlLsConfig $repo_path $project_name $options(all) $ext_path $options(vendor_libs)
     exit 0
   }
 

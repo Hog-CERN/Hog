@@ -283,16 +283,21 @@ proc WriteVhdlLsToml {toml_file libraries {third_party {}} {comment ""}} {
 # With a project, writes vhdl_ls_<project>.toml in the repository, to be copied into the user's vhdl_ls.toml.
 # Without a project, merges the libraries of all the projects and writes vhdl_ls.toml in the repository, where VHDL-LS
 # finds it directly. A vhdl_ls.toml not written by Hog is never overwritten: vhdl_ls_all.toml is written instead.
-# The Xilinx vendor libraries are added when a project uses Vivado and a Vivado installation is found.
 #
-# @param[in] repo_path The main path of the git repository
-# @param[in] project   The project name (e.g. group/project), or "" for all the projects
-# @param[in] list_all  If 1 and no project is given, test projects are included too
-# @param[in] ext_path  The path of the external libraries, used for the .ext list files.
-#                      If empty, the HOG_EXTERNAL_PATH environment variable is used.
+# By default the file has only the libraries of the Hog list files, with paths relative to the repository, so it works
+# on any machine. Libraries that are not in the list files, such as the vendor ones, have machine specific paths: they
+# belong in the user's ~/.vhdl_ls.toml, which VHDL-LS loads together with the vhdl_ls.toml of the repository.
+#
+# @param[in] repo_path   The main path of the git repository
+# @param[in] project     The project name (e.g. group/project), or "" for all the projects
+# @param[in] list_all    If 1 and no project is given, test projects are included too
+# @param[in] ext_path    The path of the external libraries, used for the .ext list files.
+#                        If empty, the HOG_EXTERNAL_PATH environment variable is used.
+# @param[in] vendor_libs If 1, the Xilinx libraries (unisim, unimacro, xpm) of the local Vivado installation are added,
+#                        with absolute paths valid only on this machine
 #
 # @return The name of the file written
-proc CreateVhdlLsConfig {repo_path {project ""} {list_all 0} {ext_path ""}} {
+proc CreateVhdlLsConfig {repo_path {project ""} {list_all 0} {ext_path ""} {vendor_libs 0}} {
   global env
   set repo_path [file normalize $repo_path]
   if {$ext_path eq "" && [info exists env(HOG_EXTERNAL_PATH)]} {
@@ -351,23 +356,16 @@ proc CreateVhdlLsConfig {repo_path {project ""} {list_all 0} {ext_path ""}} {
     }
   }
 
-  # Xilinx vendor libraries, unless the repository already has a library with the same name
+  # Xilinx vendor libraries, only on request, unless the repository already has a library with the same name
   set third_party [dict create]
-  set uses_vivado 0
-  foreach p $projects {
-    if {[string match -nocase "vivado*" [GetIDEFromConf $repo_path/Top/$p/hog.conf]]} {
-      set uses_vivado 1
-      break
-    }
-  }
-  if {$uses_vivado == 1} {
+  if {$vendor_libs == 1} {
     set vivado_path [GetVivadoPath]
     if {$vivado_path eq ""} {
-      Msg Info "Vivado not found (neither XILINX_VIVADO nor vivado in the PATH), so the Xilinx libraries (unisim, xpm) are not added."
+      Msg Warning "Vivado not found (neither XILINX_VIVADO nor vivado in the PATH), so the Xilinx libraries (unisim, xpm) are not added."
     } else {
       set vendor_libraries [GetVivadoVhdlLibraries $vivado_path]
       if {[dict size $vendor_libraries] == 0} {
-        Msg Info "No Xilinx VHDL libraries found in $vivado_path, so they are not added."
+        Msg Warning "No Xilinx VHDL libraries found in $vivado_path, so they are not added."
       }
       set lib_keys [string tolower [dict keys $libraries]]
       dict for {lib files} $vendor_libraries {
@@ -394,6 +392,11 @@ proc CreateVhdlLsConfig {repo_path {project ""} {list_all 0} {ext_path ""}} {
   if {$project ne ""} {
     Msg Info "You can copy the content of this file into your VHDL-LS configuration vhdl_ls.toml, to import all Hog libraries.\
     To create vhdl_ls.toml for all the projects, run ./Hog/Do VHDL-LS without a project."
+  }
+  if {$vendor_libs != 1} {
+    Msg Info "Libraries that are not in the Hog list files (e.g. unisim, xpm or ieee_proposed) can be added to your\
+    ~/.vhdl_ls.toml, which VHDL-LS loads together with this file. To add the Xilinx libraries of the local Vivado to\
+    this file instead, use -vendor_libs."
   }
   return $toml_file
 }

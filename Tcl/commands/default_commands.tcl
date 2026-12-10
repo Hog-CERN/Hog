@@ -24,11 +24,12 @@ Commands::RegisterCommand VHDL-LS {
   options {
     {all             "Include test projects, when no project is given."}
     {ext_path.arg "" "Sets the absolute path for the external libraries."}
+    {vendor_libs     "Add the Xilinx libraries (unisim, unimacro, xpm) of the local Vivado, with paths valid only on this machine."}
   }
   script {
     source [file join [Repo::Get tcl_path] utils vhdl_ls.tcl]
     CreateVhdlLsConfig [Repo::Get repo_path] [Launcher::Get project_name] [Launcher::Get options all] \
-      [Launcher::Get options ext_path]
+      [Launcher::Get options ext_path] [Launcher::Get options vendor_libs]
     exit 0
   }
 }

@@ -241,7 +241,7 @@ set default_commands {
   # NAME: VHDL-LS or VHDL
   # DESCRIPTION: Create a VHDL-LS configuration file for the chosen project. Without a project, create vhdl_ls.toml\
   for all the projects (test projects only with -all).
-  # OPTIONS: all, ext_path.arg, verbose
+  # OPTIONS: all, ext_path.arg, vendor_libs, verbose
   }
 
   \^COCOTB$ {#proj
@@ -307,6 +307,7 @@ set parameters {
   {describe         "If set, the Hog describe string is returned instead of the version."}
   {light            "For tree hierarchy mode, print a light version of the hierarchy (without file paths)."}
   {simcheck         "If set, checks also the version of the simulation files."}
+  {vendor_libs      "For VHDL-LS, add the Xilinx libraries (unisim, unimacro, xpm) of the local Vivado, with paths valid only on this machine."}
   {ci_run           "If set, CheckProjVer will run only on the projects that are active in the CI's pipeline.\n\
   It requires the glab or the gh package installed."}
 }

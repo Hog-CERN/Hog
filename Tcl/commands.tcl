@@ -235,7 +235,7 @@ set default_commands {
   # OPTIONS: compile_order, ext_path.arg, ignore.arg, include_gen_prods, include_ieee, light, output.arg, top.arg, verbose
   }
 
-  \^VHDL(LS)?$ {#proj
+  \^VHDL(-?LS)?$ {#proj
     set do_vhdl_ls 1
   # NAME: VHDL-LS or VHDL
   # DESCRIPTION: Create a VHDL-LS configuration file for the chosen project.

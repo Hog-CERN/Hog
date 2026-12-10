@@ -311,6 +311,41 @@ def ConfigureApp(app_name, app_conf, ws_dir):
       pass
     return False
 
+def RemoveTemplateSources(app, app_name):
+  """
+  Remove the example sources that the app template added
+  Some templates add example sources even when they are meant to be empty: in Vitis 2024.2,
+  linux_empty_app adds a helloworld.c with its own main(), which clashes with the main() of
+  the app sources listed in Hog. The sources are removed from the list of compiled sources
+  (USER_COMPILE_SOURCES in UserConfig.cmake) and from the app, so that CMake does not look
+  for them anymore. Must be called on a new app, before the Hog sources are imported.
+  Args:
+    app: The Vitis app component
+    app_name: Name of the application
+  Returns:
+    bool: True if successful, False otherwise
+  """
+  try:
+    template_sources = list(app.get_app_config(key="USER_COMPILE_SOURCES"))
+  except Exception as e:
+    PrintWarning("Could not get the template sources of app '%s', keeping them: %s" % (app_name, e))
+    return True
+
+  if len(template_sources) == 0:
+    PrintDebug("No template sources found in app '%s'" % app_name)
+    return True
+
+  # Vitis returns the sources quoted, as written in UserConfig.cmake, and
+  # remove_app_config only removes them if they are given in the same way
+  PrintInfo("Removing template sources from app '%s': %s" % (app_name, template_sources))
+  try:
+    app.remove_app_config(key="USER_COMPILE_SOURCES", values=template_sources)
+    app.remove_files(files=[s.strip('"') for s in template_sources])
+  except Exception as e:
+    PrintError("Failed to remove the template sources of app '%s': %s" % (app_name, e))
+    return False
+  return True
+
 def AddAppFiles(app_name, file_paths, ws_dir, target_path=None):
   """
   Add source files to a Vitis Unified application
@@ -382,6 +417,11 @@ def AddAppFiles(app_name, file_paths, ws_dir, target_path=None):
       PrintWarning("No valid files to add to app '%s'" % app_name)
       vitis.dispose()
       return True
+
+    # The app has its own sources: remove the template's example sources, which would clash with them
+    if not RemoveTemplateSources(app, app_name):
+      vitis.dispose()
+      return False
 
     # check if vitis supports symlinking
     import inspect

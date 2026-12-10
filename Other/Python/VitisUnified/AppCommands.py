@@ -549,6 +549,15 @@ def BuildApp(app_name, ws_dir, target=None):
         PrintInfo("Build completed for application '%s' (status: None)" % app_name)
         vitis.dispose()
         return True
+      # Vitis 2024.2 returns an integer: 0 on success, non-zero on failure
+      elif isinstance(build_status, int):
+        if build_status != 0:
+          PrintError("Build failed for application '%s' with status: %s" % (app_name, build_status))
+          vitis.dispose()
+          return False
+        PrintInfo("Build completed successfully for application '%s'" % app_name)
+        vitis.dispose()
+        return True
       elif hasattr(build_status, 'status'):
         status_str = str(build_status.status).upper()
       else:

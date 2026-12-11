@@ -27,6 +27,15 @@
 # The scope limits the rule to the messages that contain it; an empty scope
 # matches every message with that ID. See Templates/msg_rules.conf.
 #
+# A line "include <path>" reads the rules of another file, e.g. rules shared by
+# several projects:
+#
+#   include ../shared/msg_rules.conf
+#
+# The path is relative to the file with the include line. The included file
+# has its own sections, it can include other files, and each file is read only
+# once. The included files count in the project version like msg_rules.conf.
+#
 # Hog applies the rules with set_msg_config:
 #   - when the project is created, so that they are stored in the .xpr and in
 #     the scripts of every run;
@@ -92,11 +101,12 @@ namespace eval ::Tools::Vivado::MsgRules {
   }
 
 
-  ## @brief Parse a msg_rules.conf file.
+  ## @brief Parse a msg_rules.conf file and the files it includes.
   #
   # Lines starting with # and blank lines are ignored. Every rule must be in a
   # [synthesis] or [implementation] section and has the form:
   #   <message id> | <action> | <scope, optional> | <description, optional>
+  # A line "include <path>" reads the rules of another file at that point.
   # A line that cannot be used is reported as a critical warning and skipped.
   #
   # @param[in] conf_file  Path of the msg_rules.conf file.
@@ -104,19 +114,56 @@ namespace eval ::Tools::Vivado::MsgRules {
   #                       e.g. because they were already reported in this run.
   #
   # @return  A list of rules, each a dict with keys id, action, scope, desc,
-  #          phase (synth or impl) and line.
+  #          phase (synth or impl), file (the file of the rule, relative to
+  #          the folder of @a conf_file) and line.
   proc ParseConf {conf_file {quiet 0}} {
+    return [dict get [_Parse $conf_file $quiet] rules]
+  }
+
+
+  ## @brief Return a msg_rules.conf and the files it includes, directly or not.
+  #
+  # @param[in] conf_file  Path of the msg_rules.conf file.
+  #
+  # @return  The absolute paths of @a conf_file and of the files it includes,
+  #          in the order they are read. Only @a conf_file if it does not exist.
+  proc ConfFiles {conf_file} {
+    set conf_file [file normalize $conf_file]
+    if {![file exists $conf_file]} {
+      return [list $conf_file]
+    }
+    return [dict get [_Parse $conf_file 1] files]
+  }
+
+
+  ## @brief Parse a msg_rules.conf file and the files it includes.
+  #
+  # @return  A dict with keys rules (as ParseConf) and files (as ConfFiles).
+  proc _Parse {conf_file quiet} {
+    set conf_file [file normalize $conf_file]
+    # "<id>\t<scope>" -> {action where}, to find rules that contradict each other
+    set parse [dict create rules [list] files [list] seen [dict create] base [file dirname $conf_file]]
+    _ParseFile $conf_file $quiet parse
+    return [dict create rules [dict get $parse rules] files [dict get $parse files]]
+  }
+
+
+  ## @brief Parse one file into the dict @a parse_var of _Parse, then the files it includes.
+  #
+  # The top file is opened without a check, as before includes existed: its
+  # caller checks that it exists.
+  proc _ParseFile {conf_file quiet parse_var} {
     variable actions
+    upvar 1 $parse_var parse
+    dict lappend parse files $conf_file
+    set name [_RelPath $conf_file [dict get $parse base]]
+
     set fp [open $conf_file r]
     set lines [split [read $fp] "\n"]
     close $fp
 
-    set tail    [file tail $conf_file]
-    set rules   [list]
     set section ""
     set phase   ""
-    # "<id>\t<scope>" -> action, to find rules that contradict each other
-    set seen    [dict create]
     set n 0
     foreach line $lines {
       incr n
@@ -125,10 +172,24 @@ namespace eval ::Tools::Vivado::MsgRules {
         continue
       }
 
+      if {[regexp {^include\s+([^|]+)$} $trimmed -> path]} {
+        set path [file normalize [file join [file dirname $conf_file] [string trim $path]]]
+        if {$path in [dict get $parse files]} {
+          # Already read: a file included twice, or an include loop
+          continue
+        }
+        if {![file isfile $path]} {
+          _Problem $quiet "$name:$n: included file $path not found, ignored."
+          continue
+        }
+        _ParseFile $path $quiet parse
+        continue
+      }
+
       if {[regexp {^\[\s*([^\]]*?)\s*\]$} $trimmed -> section]} {
         set phase [_Phase $section]
         if {$phase eq ""} {
-          _Problem $quiet "$tail:$n: unknown section \[$section\], use \[synthesis\] or \[implementation\].\
+          _Problem $quiet "$name:$n: unknown section \[$section\], use \[synthesis\] or \[implementation\].\
                            The rules in this section are ignored."
         }
         continue
@@ -136,7 +197,7 @@ namespace eval ::Tools::Vivado::MsgRules {
 
       if {$phase eq ""} {
         if {$section eq ""} {
-          _Problem $quiet "$tail:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored." [list $trimmed]
+          _Problem $quiet "$name:$n: rule outside of a \[synthesis\] or \[implementation\] section, ignored." [list $trimmed]
         }
         continue
       }
@@ -148,26 +209,53 @@ namespace eval ::Tools::Vivado::MsgRules {
       set desc   [string trim [join [lrange $fields 3 end] "|"]]
 
       if {[llength $fields] < 2 || $id eq ""} {
-        _Problem $quiet "$tail:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored." [list $trimmed]
+        _Problem $quiet "$name:$n: expected \"<message id> | <action> | <scope> | <description>\", ignored." [list $trimmed]
         continue
       }
       if {![dict exists $actions $action]} {
-        _Problem $quiet "$tail:$n: unknown action \"$action\", use one of: [join [dict keys $actions] {, }]. Rule ignored."
+        _Problem $quiet "$name:$n: unknown action \"$action\", use one of: [join [dict keys $actions] {, }]. Rule ignored."
         continue
       }
 
       set key "$id\t$scope"
-      if {[dict exists $seen $key] && [dict get $seen $key] ne $action} {
-        _Problem $quiet "$tail:$n: an earlier rule has the same message ID and scope with the action\
-                         \"[dict get $seen $key]\". Vivado message rules apply to the whole project, so the action\
-                         \"$action\" is ignored." [list $trimmed]
-        continue
+      if {[dict exists $parse seen $key]} {
+        lassign [dict get $parse seen $key] seen_action seen_where
+        if {$seen_action ne $action} {
+          _Problem $quiet "$name:$n: the rule of $seen_where has the same message ID and scope with the action\
+                           \"$seen_action\". Vivado message rules apply to the whole project, so the action\
+                           \"$action\" is ignored." [list $trimmed]
+          continue
+        }
+      } else {
+        dict set parse seen $key [list $action "$name:$n"]
       }
-      dict set seen $key $action
 
-      lappend rules [dict create id $id action $action scope $scope desc $desc phase $phase line $n]
+      dict lappend parse rules [dict create id $id action $action scope $scope desc $desc phase $phase file $name line $n]
     }
-    return $rules
+  }
+
+
+  ## @brief Return @a path relative to the folder @a base, e.g. ../shared/msg_rules.conf.
+  #
+  # Returns @a path unchanged when the two have nothing in common, e.g. on two Windows drives.
+  proc _RelPath {path base} {
+    set path_parts [file split [file normalize $path]]
+    set base_parts [file split [file normalize $base]]
+    set i 0
+    while {$i < [llength $base_parts] && $i < [llength $path_parts] &&
+           [lindex $path_parts $i] eq [lindex $base_parts $i]} {
+      incr i
+    }
+    if {$i == 0} {
+      return [file normalize $path]
+    }
+    return [file join {*}[lrepeat [expr {[llength $base_parts] - $i}] ..] {*}[lrange $path_parts $i end]]
+  }
+
+
+  ## @brief Return where a rule is defined, e.g. "msg_rules.conf:12".
+  proc _Where {rule} {
+    return "[dict get $rule file]:[dict get $rule line]"
   }
 
 
@@ -258,7 +346,7 @@ namespace eval ::Tools::Vivado::MsgRules {
       set operation [list -new_severity $severity]
     }
     if {[catch {set_msg_config {*}[_Qualifiers $id $scope] {*}$operation} err]} {
-      _Say CriticalWarning "Vivado refused the message rule of line [dict get $rule line] of msg_rules.conf:"\
+      _Say CriticalWarning "Vivado refused the message rule of [_Where $rule]:"\
         [list "[_RuleText $id $scope]: $action" $err]
       return 0
     }
@@ -572,7 +660,11 @@ namespace eval ::Tools::Vivado::MsgRules {
     puts $fp $rule_line
     puts $fp "VIVADO MESSAGE RULES - [expr {$phase eq "impl" ? "IMPLEMENTATION" : "SYNTHESIS"}]\
               - [clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S}]"
-    puts $fp "Rules:   $conf_file"
+    set conf_files [ConfFiles $conf_file]
+    puts $fp "Rules:   [lindex $conf_files 0]"
+    foreach included [lrange $conf_files 1 end] {
+      puts $fp "Include: $included"
+    }
     puts $fp "Run log: $run_log"
     puts $fp $rule_line
     if {![dict get $audit found]} {
@@ -620,7 +712,7 @@ namespace eval ::Tools::Vivado::MsgRules {
       if {[dict get $rule action] ne "suppress" && [llength [dict get $changed [_Key $rule]]] == 0} {
         incr n_unused
         puts $fp "  [_RuleText [dict get $rule id] [dict get $rule scope]] [dict get $rule action]\
-                  (msg_rules.conf:[dict get $rule line]) - [dict get $rule desc]"
+                  ([_Where $rule]) - [dict get $rule desc]"
       }
     }
     if {$n_unused == 0} {

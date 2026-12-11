@@ -22,6 +22,8 @@ if {![info exists tcl_path]} {
 set hog_path [file normalize "[file dirname [info script]]"]
 
 source "$hog_path/utils/Logger.tcl"
+# Vivado message rules, for the files msg_rules.conf includes (GetConfFiles). Needs Msg from Logger.tcl.
+source "$hog_path/tools/vivado/msg_rules.tcl"
 
 
 #### GLOBAL CONSTANTS
@@ -2904,15 +2906,16 @@ proc GetConfFiles {proj_dir} {
   set pre_rtl [file normalize $proj_dir/pre-rtl.tcl]
   set post_rtl [file normalize $proj_dir/post-rtl.tcl]
 
-  # Vivado message rules: they can change the outcome of a build (e.g. e2w)
-  set msg_rules [file normalize $proj_dir/msg_rules.conf]
+  # Vivado message rules: they can change the outcome of a build (e.g. e2w).
+  # msg_rules.conf, then the files it includes, e.g. rules shared by several projects.
+  set msg_rules [::Tools::Vivado::MsgRules::ConfFiles $proj_dir/msg_rules.conf]
 
   # Include all project hooks in version tracking, including deleted hooks.
   # Callers unpack the first six by position: add new files at the end.
   return [list $conf_file $sim_file $pre_tcl $post_tcl $pre_rtl $post_rtl \
               [file normalize $proj_dir/pre-*.tcl] \
               [file normalize $proj_dir/post-*.tcl] \
-              $msg_rules]
+              {*}$msg_rules]
 }
 
 

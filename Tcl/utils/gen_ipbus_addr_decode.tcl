@@ -102,7 +102,7 @@ proc ::ipbus_decode::log {level msg} {
     variable log_level
     set n [dict get {DEBUG 10 INFO 20 WARNING 30 ERROR 40} $level]
     if {$n >= $log_level} {
-        puts stderr "$level\t: $msg"
+        puts stderr "(Hog-IPBus) $level\t: $msg"
     }
 }
 
@@ -758,7 +758,7 @@ proc ::ipbus_decode::run {args} {
     fconfigure $f -translation lf
     puts -nonewline $f $tmpl
     close $f
-    puts "VHDL decode file saved:  $vhdlfilename"
+    puts "(Hog-IPBus) VHDL decode file saved:  $vhdlfilename"
     return $vhdlfilename
 }
 
@@ -768,22 +768,22 @@ proc gen_ipbus_addr_decode {args} {
 }
 
 # Standalone: run when given arguments (tclsh ... or vivado -tclargs ...)
-if {[info exists ::argv0] && [file tail [info script]] eq [file tail $::argv0] &&
-    (![info exists ::argv] || [llength $::argv] == 0)} {
-    puts stderr [::ipbus_decode::usage]
-    exit 1
-}
-if {[info exists ::argv] && [llength $::argv] > 0} {
-    if {[catch {::ipbus_decode::run {*}$::argv} msg opts]} {
-        set ec [dict get $opts -errorcode]
-        if {[lindex $ec 0] eq "IPBUS_DECODE"} {
-            if {[lindex $ec 1] eq "ARGS" && [string match "*usage:*" $msg]} {
-                puts stderr $msg
-            }
-            exit [expr {[lindex $ec 1] eq "NODES" ? 2 : 1}]
-        }
-        puts stderr $::errorInfo
-        exit 1
-    }
-    exit 0
-}
+#if {[info exists ::argv0] && [file tail [info script]] eq [file tail $::argv0] &&
+#    (![info exists ::argv] || [llength $::argv] == 0)} {
+#    puts stderr [::ipbus_decode::usage]
+#    exit 1
+#}
+#if {[info exists ::argv] && [llength $::argv] > 0} {
+#    if {[catch {::ipbus_decode::run {*}$::argv} msg opts]} {
+#        set ec [dict get $opts -errorcode]
+#        if {[lindex $ec 0] eq "IPBUS_DECODE"} {
+#            if {[lindex $ec 1] eq "ARGS" && [string match "*usage:*" $msg]} {
+#                puts stderr $msg
+#            }
+#            exit [expr {[lindex $ec 1] eq "NODES" ? 2 : 1}]
+#        }
+#        puts stderr $::errorInfo
+#        exit 1
+#    }
+#    exit 0
+#}

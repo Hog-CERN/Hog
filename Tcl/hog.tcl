@@ -1722,8 +1722,7 @@ proc CopyIPbusXMLs {proj_dir path dst {xml_version "0.0.0"} {xml_sha "00000000"}
       set x [file normalize ../$x]
       if {[file exists $x]} {
 	#lassign [ExecuteRet gen_ipbus_addr_decode --no-timestamp $x 2>&1] status log
-	#AAAAAAAAAAAAAAAAAAAAAA
-	set status [catch [gen_ipbus_addr_decode --no-timpestamp $x] log]
+	set status [catch {gen_ipbus_addr_decode --no-timestamp $x} log]
 	if {$status == 0} {
 	  set generated_vhdl ./ipbus_decode_[file rootname [file tail $x]].vhd
 	  if {$generate == 1} {

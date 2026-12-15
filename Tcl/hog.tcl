@@ -22,7 +22,7 @@ if {![info exists tcl_path]} {
 set hog_path [file normalize "[file dirname [info script]]"]
 
 source "$hog_path/utils/Logger.tcl"
-
+source "$hog_path/utils/gen_ipbus_addr_decode.tcl"
 
 #### GLOBAL CONSTANTS
 set CI_STAGES {"generate_project" "simulate_project"}
@@ -1641,36 +1641,8 @@ proc Copy {i_dirs o_dir} {
 # @param[in] dst          the path the XML files must be copied to
 # @param[in] xml_version  the M.m.p version to be used to replace the __VERSION__ placeholder in any of the xml files
 # @param[in] xml_sha      the Git-SHA to be used to replace the __GIT_SHA__ placeholder in any of the xml files
-# @param[in] use_ipbus_sw if set to 1, use the IPbus sw to generate or check the vhdl files
 # @param[in] generate     if set to 1, tells the function to generate the VHDL decode address files rather than check them
-proc CopyIPbusXMLs {proj_dir path dst {xml_version "0.0.0"} {xml_sha "00000000"} {use_ipbus_sw 0} {generate 0}} {
-  if {$use_ipbus_sw == 1} {
-    lassign [ExecuteRet python3 -c "from __future__ import print_function; from sys import path;print(':'.join(path\[1:\]))"] ret msg
-    if {$ret == 0} {
-      set ::env(PYTHONPATH) $msg
-      lassign [ExecuteRet gen_ipbus_addr_decode -h] ret msg
-      if {$ret != 0} {
-        set can_generate 0
-      } else {
-        set can_generate 1
-      }
-    } else {
-      Msg CriticalWarning "Problem while trying to run python: $msg"
-      set can_generate 0
-    }
-    set dst [file normalize $dst]
-    file mkdir $dst
-    if {$can_generate == 0} {
-      if {$generate == 1} {
-        Msg Error "Cannot generate IPbus address files, IPbus executable gen_ipbus_addr_decode not found or not working: $msg"
-        return -1
-      } else {
-        Msg Warning "IPbus executable gen_ipbus_addr_decode not found or not working, will not verify IPbus address tables."
-      }
-    }
-  } else {
-    set can_generate 0
-  }
+proc CopyIPbusXMLs {proj_dir path dst {xml_version "0.0.0"} {xml_sha "00000000"} {generate 0}} {
 
   set ipb_files [glob -nocomplain $proj_dir/list/*.ipb]
   set n_ipb_files [llength $ipb_files]
@@ -1740,52 +1712,53 @@ proc CopyIPbusXMLs {proj_dir path dst {xml_version "0.0.0"} {xml_sha "00000000"}
   Msg Info "$cnt xml file/s copied"
 
 
-  if {$can_generate == 1} {
-    set old_dir [pwd]
-    cd $dst
-    file mkdir "address_decode"
-    cd "address_decode"
-    foreach x $xmls v $vhdls {
-      if {$v ne ""} {
-        set x [file normalize ../$x]
-        if {[file exists $x]} {
-          lassign [ExecuteRet gen_ipbus_addr_decode --no-timestamp $x 2>&1] status log
-          if {$status == 0} {
-            set generated_vhdl ./ipbus_decode_[file rootname [file tail $x]].vhd
-            if {$generate == 1} {
-              Msg Info "Copying generated VHDL file $generated_vhdl into $v (replacing if necessary)"
-              file copy -force -- $generated_vhdl $v
-            } else {
-              if {[file exists $v]} {
-                set diff [CompareVHDL $generated_vhdl $v]
-                set n [llength $diff]
-                if {$n > 0} {
-                  Msg CriticalWarning "$v does not correspond to its XML $x, [expr {$n / 3}] line/s differ:"
-                  Msg Status [join $diff "\n"]
-                  set diff_file [open ../diff_[file rootname [file tail $x]].txt w]
-                  puts $diff_file $diff
-                  close $diff_file
-                } else {
-                  Msg Info "[file tail $x] and $v match."
-                }
-              } else {
-                Msg Warning "VHDL address map file $v not found."
-              }
-            }
-          } else {
-            Msg Warning "Address map generation failed for [file tail $x]: $log"
-          }
-        } else {
-          Msg Warning "Copied XML file $x not found."
-        }
+
+  set old_dir [pwd]
+  cd $dst
+  file mkdir "address_decode"
+  cd "address_decode"
+  foreach x $xmls v $vhdls {
+    if {$v ne ""} {
+      set x [file normalize ../$x]
+      if {[file exists $x]} {
+	#lassign [ExecuteRet gen_ipbus_addr_decode --no-timestamp $x 2>&1] status log
+	#AAAAAAAAAAAAAAAAAAAAAA
+	set status [catch [gen_ipbus_addr_decode --no-timpestamp $x] log]
+	if {$status == 0} {
+	  set generated_vhdl ./ipbus_decode_[file rootname [file tail $x]].vhd
+	  if {$generate == 1} {
+	    Msg Info "Copying generated VHDL file $generated_vhdl into $v (replacing if necessary)"
+	    file copy -force -- $generated_vhdl $v
+	  } else {
+	    if {[file exists $v]} {
+	      set diff [CompareVHDL $generated_vhdl $v]
+	      set n [llength $diff]
+	      if {$n > 0} {
+		Msg CriticalWarning "$v does not correspond to its XML $x, [expr {$n / 3}] line/s differ:"
+		Msg Status [join $diff "\n"]
+		set diff_file [open ../diff_[file rootname [file tail $x]].txt w]
+		puts $diff_file $diff
+		close $diff_file
+	      } else {
+		Msg Info "[file tail $x] and $v match."
+	      }
+	    } else {
+	      Msg Warning "VHDL address map file $v not found."
+	    }
+	  }
+	} else {
+	  Msg Warning "Address map generation failed for [file tail $x]: $log"
+	}
       } else {
-        Msg Info "Skipped verification of [file tail $x] as no VHDL file was specified."
+	Msg Warning "Copied XML file $x not found."
       }
+    } else {
+      Msg Info "Skipped verification of [file tail $x] as no VHDL file was specified."
     }
-    cd ..
-    file delete -force address_decode
-    cd $old_dir
   }
+  cd ..
+  file delete -force address_decode
+  cd $old_dir
 }
 
 ## @brief Map a Cheby generator alias from the .chb list file to the
@@ -3795,7 +3768,7 @@ proc GetMaxThreads {proj_dir} {
 
 ## @brief Get a list of all modified the files matching then pattern
 #
-# @param[in] repo_path the path of the git repository
+
 # @param[in] pattern the pattern with wildcards that files should match
 #
 # @return    a list of all modified files matching the pattern

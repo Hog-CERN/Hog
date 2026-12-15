@@ -383,7 +383,7 @@ if {$cmd == -1} {
     set hex_ver [lindex $ret 14]
 
     set ver [HexVersionToString $hex_ver]
-    CopyIPbusXMLs $proj_dir $repo_path $xml_dst $ver $sha 1 $xml_gen
+    CopyIPbusXMLs $proj_dir $repo_path $xml_dst $ver $sha $xml_gen
 
     exit 0
   }

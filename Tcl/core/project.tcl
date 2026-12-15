@@ -82,7 +82,7 @@ namespace eval Projects {
   # Mutates the project dict in-place via upvar.
   # This lets us lazy load the files as needed rather than parsing every
   # projects listfile at once
-  proc LoadListFiles {hog_projectVar {ext_path ""} {tool ""}} {
+  proc LoadListFiles {hog_projectVar {ext_path ""} {tool ""} {exts {.src .con .sim .ext .ipb}}} {
     upvar 1 $hog_projectVar p
 
     set list_path [tdict getval $p list_path]
@@ -97,7 +97,7 @@ namespace eval Projects {
 
     foreach list_file [lsort [glob -nocomplain -directory $list_path "*"]] {
       set ext [file extension $list_file]
-      if {$ext ni {.src .con .sim .ext .ipb}} { continue }
+      if {$ext ni $exts} { continue }
       if {$ext eq ".ext" && $ext_path eq ""} {
         Msg Warning "Skipping $list_file: no ext_path provided."
         continue

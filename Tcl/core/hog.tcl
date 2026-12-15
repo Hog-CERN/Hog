@@ -39,8 +39,7 @@ namespace eval Hog {
           set _exit [lindex $_ec 2]
         }
       }
-      return -code error -errorcode [list HOG_SPAWN_FAILED $_exit] \
-        "Hog::Spawn $args failed (exit $_exit): $_res"
+      return -code error -errorcode [list HOG_SPAWN_FAILED $_exit] "Hog::Spawn $args failed (exit $_exit): $_res"
     }
     return $_res
   }
@@ -66,6 +65,7 @@ proc InitHog {} {
   source [file join $tcl_path core commands.tcl]
   source [file join $tcl_path core tools.tcl]
   source [file join $tcl_path core flow.tcl]
+  source [file join $tcl_path core remote_storage.tcl]
 
   if {[catch {package require cmdline} ERROR]} {
     Msg Debug "The cmdline Tcl package was not found, sourcing it from Hog..."

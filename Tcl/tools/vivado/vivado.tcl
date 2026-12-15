@@ -115,6 +115,12 @@ namespace eval Tools::Vivado {
       CurrentProject::Set HOG_EXTERNAL_PATH ""
     }
 
+    if {[info exists env(HOG_IP_PATH)]} {
+      CurrentProject::Set HOG_IP_PATH $env(HOG_IP_PATH)
+    } else {
+      CurrentProject::Set HOG_IP_PATH ""
+    }
+
     if {[CurrentProject::Exists project_name] == 0} {
       FlowControl::Produce VIVADO_INITIALIZED
       return
@@ -143,6 +149,7 @@ namespace eval Tools::Vivado {
     FlowControl::Produce VIVADO_INITIALIZED
   }
 
+  ## @brief Create the Vivado project
   proc CreateProject {} {
 
     FlowControl::Require VIVADO_INITIALIZED
@@ -171,21 +178,19 @@ namespace eval Tools::Vivado {
     set obj [get_projects [file tail [CurrentProject::Get design]]]
     set_property "target_language" "VHDL" $obj
 
-      set_property "simulator_language" "Mixed" $obj
-      foreach simulator [GetSimulators] {
-        set_property "compxlib.${simulator}_compiled_library_dir" [CurrentProject::Get simlib_path] $obj
-      }
-      set_property "default_lib" "xil_defaultlib" $obj
-      ## Enable VHDL 2008
-      set_param project.enableVHDL2008 1
-      set_property "enable_vhdl_2008" 1 $obj
-      ## Enable Automatic compile order mode, otherwise we cannot find the right top module...
-      set_property source_mgmt_mode All [current_project]
-      # Set PART Immediately
-      Msg Info "Setting PART = [CurrentProject::Get config main PART]"
-      set_property PART [CurrentProject::Get config main PART] [current_project]
-
-
+    set_property "simulator_language" "Mixed" $obj
+    foreach simulator [GetSimulators] {
+      set_property "compxlib.${simulator}_compiled_library_dir" [CurrentProject::Get simlib_path] $obj
+    }
+    set_property "default_lib" "xil_defaultlib" $obj
+    ## Enable VHDL 2008
+    set_param project.enableVHDL2008 1
+    set_property "enable_vhdl_2008" 1 $obj
+    ## Enable Automatic compile order mode, otherwise we cannot find the right top module...
+    set_property source_mgmt_mode All [current_project]
+    # Set PART Immediately
+    Msg Info "Setting PART = [CurrentProject::Get config main PART]"
+    set_property PART [CurrentProject::Get config main PART] [current_project]
     ConfigureProperties
     Msg Info "Project created at [CurrentProject::Get project_file]"
     AddProjectFiles
@@ -193,9 +198,10 @@ namespace eval Tools::Vivado {
     ConfigureSynthesis
     ConfigureImplementation
     ConfigureSimulation
+    ManageIPs
   }
 
-
+  ## @brief Configure Vivado project properties
   proc ConfigureProperties {} {
     FlowControl::Require PROJECT_OPEN
     set user_repo "0"
@@ -402,11 +408,12 @@ namespace eval Tools::Vivado {
     SetTopProperty [CurrentProject::Get synth_top_module] sources_1
   }
 
-  ## @brief configure synthesis.
+  ## @brief Configure the Vivado synthesis strategy
   #
-  # The method uses the content of globalSettings::SYNTH_FLOW and globalSettings::SYNTH_STRATEGY to set the implementation strategy and flow.
+  # The method uses the content of globalSettings::SYNTH_FLOW and
+  # globalSettings::SYNTH_STRATEGY to set the implementation strategy
+  # and flow.
   # The function also sets Hog specific pre and post synthesis scripts
-  #
   proc ConfigureSynthesis {} {
     ## Create 'synthesis ' run (if not found)
     if {[string equal [get_runs -quiet synth_1] ""]} {
@@ -461,7 +468,7 @@ namespace eval Tools::Vivado {
     }
   }
 
-  ## @brief configure implementation.
+  ## @brief Configure the Vivado implementation strategy
   #
   # The configuration is based on the content of globalSettings::IMPL_FLOW and globalSettings::IMPL_STRATEGY
   # The function also sets Hog specific pre- and- post implementation and, pre- and post- implementation  scripts
@@ -529,7 +536,7 @@ namespace eval Tools::Vivado {
   }
 
 
-  ## @brief configure simulation
+  ## @brief Configure the Vivado Simulation
   #
   proc ConfigureSimulation {} {
     set simsets_dict [GetSimSets "[CurrentProject::Get group_name]/[CurrentProject::Get design]" [Repo::Get repo_path]]
@@ -574,9 +581,7 @@ namespace eval Tools::Vivado {
     }
   }
 
-
-
-
+  # @brief Launch the synthesis run
   proc Synthesize {} {
     set no_reset     [Launcher::Get options no_reset    ]
     set do_create    [Launcher::Get options recreate    ]
@@ -599,10 +604,6 @@ namespace eval Tools::Vivado {
       Msg Info "Synthesis already completed, skipping synthesis step..."
       FlowControl::Produce SYNTHESIS_DONE
       return
-    }
-
-    if {[IsISE]} {
-      source [CurrentProject::Get config pre_synth]
     }
 
     launch_runs synth_1 -jobs $njobs -dir $run_folder
@@ -636,6 +637,7 @@ namespace eval Tools::Vivado {
 
   }
 
+  # @brief Launch the implementation run
   proc Implement {} {
     FlowControl::Require SYNTHESIS_DONE PROJECT_OPEN
     Msg Info "Starting implementation flow..."
@@ -666,11 +668,6 @@ namespace eval Tools::Vivado {
       return
     }
 
-
-    if {[IsISE]} {
-      source $repo_path/Hog/Tcl/integrated/pre-implementation.tcl
-    }
-
     if {$no_bitstream == 0} {
       launch_runs impl_1 -to_step [BinaryStepName [get_property PART [current_project]]] -jobs $njobs -dir $run_folder
     } else {
@@ -678,104 +675,56 @@ namespace eval Tools::Vivado {
     }
     wait_on_run impl_1
 
-    if {[IsISE]} {
-      Msg Info "running post-implementation"
-      source $repo_path/Hog/Tcl/integrated/post-implementation.tcl
-      if {$no_bitstream == 0} {
-        Msg Info "running pre-bitstream"
-        source $repo_path/Hog/Tcl/integrated/pre-bitstream.tcl
-        Msg Info "running post-bitstream"
-        source $repo_path/Hog/Tcl/integrated/post-bitstream.tcl
-      }
-    }
-
     set prog [get_property PROGRESS [get_runs impl_1]]
     set status [get_property STATUS [get_runs impl_1]]
     Msg Info "Run: impl_1 progress: $prog, status : $status"
 
-    # Check timing
-    if {[IsISE]} {
-      set status_file [open "$run_folder/timing.txt" "w"]
-      puts $status_file "## $project_name Timing summary"
+    set wns [get_property STATS.WNS [get_runs [current_run]]]
+    set tns [get_property STATS.TNS [get_runs [current_run]]]
+    set whs [get_property STATS.WHS [get_runs [current_run]]]
+    set ths [get_property STATS.THS [get_runs [current_run]]]
+    set tpws [get_property STATS.TPWS [get_runs [current_run]]]
 
-      set f [open [lindex [glob "$run_folder/impl_1/*.twr" 0]]]
-      set errs -1
-      while {[gets $f line] >= 0} {
-        if {[string match "Timing summary:" $line]} {
-          while {[gets $f line] >= 0} {
-            if {[string match "Timing errors:*" $line]} {
-              set errs [regexp -inline -- {[0-9]+} $line]
-            }
-            if {[string match "*Footnotes*" $line]} {
-              break
-            }
-            puts $status_file "$line"
-          }
-        }
-      }
-
-      close $f
-      close $status_file
-
-      if {$errs == 0} {
-        Msg Info "Time requirements are met"
-        file rename -force "$run_folder/timing.txt" "$run_folder/timing_ok.txt"
-        set timing_ok 1
-      } else {
-        Msg CriticalWarning "Time requirements are NOT met"
-        file rename -force "$run_folder/timing.txt" "$run_folder/timing_error.txt"
-        set timing_ok 0
-      }
+    if {$wns >= 0 && $whs >= 0 && $tpws >= 0} {
+      Msg Info "Time requirements are met"
+      set status_file [open "$run_folder/timing_ok.txt" "w"]
+      set timing_ok 1
+    } else {
+      Msg CriticalWarning "Time requirements are NOT met"
+      set status_file [open "$run_folder/timing_error.txt" "w"]
+      set timing_ok 0
     }
 
-    if {[IsVivado]} {
-      set wns [get_property STATS.WNS [get_runs [current_run]]]
-      set tns [get_property STATS.TNS [get_runs [current_run]]]
-      set whs [get_property STATS.WHS [get_runs [current_run]]]
-      set ths [get_property STATS.THS [get_runs [current_run]]]
-      set tpws [get_property STATS.TPWS [get_runs [current_run]]]
+    Msg Status "*** Timing summary ***"
+    Msg Status "WNS: $wns"
+    Msg Status "TNS: $tns"
+    Msg Status "WHS: $whs"
+    Msg Status "THS: $ths"
+    Msg Status "TPWS: $tpws"
 
-      if {$wns >= 0 && $whs >= 0 && $tpws >= 0} {
-        Msg Info "Time requirements are met"
-        set status_file [open "$run_folder/timing_ok.txt" "w"]
-        set timing_ok 1
-      } else {
-        Msg CriticalWarning "Time requirements are NOT met"
-        set status_file [open "$run_folder/timing_error.txt" "w"]
-        set timing_ok 0
-      }
+    struct::matrix m
+    m add columns 5
+    m add row
 
-      Msg Status "*** Timing summary ***"
-      Msg Status "WNS: $wns"
-      Msg Status "TNS: $tns"
-      Msg Status "WHS: $whs"
-      Msg Status "THS: $ths"
-      Msg Status "TPWS: $tpws"
+    puts $status_file "## $project_name Timing summary"
 
-      struct::matrix m
-      m add columns 5
-      m add row
+    m add row "| **Parameter** | \"**value (ns)**\" |"
+    m add row "| --- | --- |"
+    m add row "|  WNS:  |  $wns  |"
+    m add row "|  TNS:  |  $tns  |"
+    m add row "|  WHS:  |  $whs  |"
+    m add row "|  THS:  |  $ths  |"
+    m add row "|  TPWS: |  $tpws  |"
 
-      puts $status_file "## $project_name Timing summary"
-
-      m add row "| **Parameter** | \"**value (ns)**\" |"
-      m add row "| --- | --- |"
-      m add row "|  WNS:  |  $wns  |"
-      m add row "|  TNS:  |  $tns  |"
-      m add row "|  WHS:  |  $whs  |"
-      m add row "|  THS:  |  $ths  |"
-      m add row "|  TPWS: |  $tpws  |"
-
-      puts $status_file [m format 2string]
-      puts $status_file "\n"
-      if {$timing_ok == 1} {
-        puts $status_file " Time requirements are met."
-      } else {
-        puts $status_file "Time requirements are **NOT** met."
-      }
-      puts $status_file "\n\n"
-      close $status_file
+    puts $status_file [m format 2string]
+    puts $status_file "\n"
+    if {$timing_ok == 1} {
+      puts $status_file " Time requirements are met."
+    } else {
+      puts $status_file "Time requirements are **NOT** met."
     }
+    puts $status_file "\n\n"
+    close $status_file
 
     if {$prog ne "100%"} {
       Msg Error "Implementation error"
@@ -845,6 +794,35 @@ namespace eval Tools::Vivado {
 
   proc RtlAnalysis {} {
     Msg Info "Running RTL analysis..."
+  }
+
+  ## @brief upgrade IPs in the project and copy them from HOG_IP_PATH if defined
+#
+  proc ManageIPs {} {
+    # set the current impl run
+    current_run -implementation [get_runs impl_1]
+
+    ##############
+    # UPGRADE IP #
+    ##############
+    set ips [get_ips *]
+
+    Msg Info "Running report_ip_status, before upgrading and handling IPs..."
+    report_ip_status
+    # Pull ips from repo
+    if {[CurrentProject::Get HOG_IP_PATH] != ""} {
+      Msg Info "HOG_IP_PATH is set, will pull/push synthesised IPs from/to [CurrentProject::Get HOG_IP_PATH]."
+
+      lassign [CheckRemoteIpPath [Repo::Get repo_path] [CurrentProject::Get HOG_IP_PATH]] system_ready on_eos on_rclone rclone_config_path
+      if {$system_ready == 1} {
+        foreach ip $ips {
+          HandleIP pull [get_property IP_FILE $ip] [CurrentProject::Get HOG_IP_PATH] [Repo::Get repo_path] [get_property IP_OUTPUT_DIR $ip]\
+          $on_eos $on_rclone $rclone_config_path
+        }
+      }
+    } else {
+      Msg Info "HOG_IP_PATH not set, will not push/pull synthesised IPs."
+    }
   }
 
 }

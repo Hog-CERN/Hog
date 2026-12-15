@@ -22,6 +22,11 @@ if {![info exists tcl_path]} {
 set hog_path [file normalize "[file dirname [info script]]"]
 
 source "$hog_path/utils/Logger.tcl"
+source "$hog_path/core/system.tcl"
+source "$hog_path/core/utils.tcl"
+source "$hog_path/core/conf.tcl"
+source "$hog_path/core/git.tcl"
+source "$hog_path/core/version.tcl"
 
 
 #### GLOBAL CONSTANTS
@@ -1145,43 +1150,7 @@ proc CloseProject {} {
 #
 # @return Returns 1 ver1 is greater than ver2, 0 if they are equal, and -1 if ver2 is greater than ver1
 proc CompareVersions {ver1 ver2} {
-  if {$ver1 eq ""} {
-    set ver1 v0.0.0
-  }
-
-  if {$ver2 eq ""} {
-    set ver2 v0.0.0
-  }
-
-  if {[regexp {v(\d+)\.(\d+)\.(\d+)} $ver1 - x y z]} {
-    set ver1 [list $x $y $z]
-  }
-  if {[regexp {v(\d+)\.(\d+)\.(\d+)} $ver2 - x y z]} {
-    set ver2 [list $x $y $z]
-  }
-
-  # Add 1 in front to avoid crazy Tcl behaviour with leading 0 being octal...
-  set v1 [join $ver1 ""]
-  set v1 "1$v1"
-  set v2 [join $ver2 ""]
-  set v2 "1$v2"
-
-  if {[string is integer $v1] && [string is integer $v2]} {
-    set ver1 [expr {[scan [lindex $ver1 0] %d] * 1000000 + [scan [lindex $ver1 1] %d] * 1000 + [scan [lindex $ver1 2] %d]}]
-    set ver2 [expr {[scan [lindex $ver2 0] %d] * 1000000 + [scan [lindex $ver2 1] %d] * 1000 + [scan [lindex $ver2 2] %d]}]
-
-    if {$ver1 > $ver2} {
-      set ret 1
-    } elseif {$ver1 == $ver2} {
-      set ret 0
-    } else {
-      set ret -1
-    }
-  } else {
-    Msg Warning "Version is not numeric: $ver1, $ver2"
-    set ret 0
-  }
-  return [expr {$ret}]
+  return [Version::CompareVersions $ver1 $ver2]
 }
 
 # @brief Function searching for extra IP/BD files added at creation time using user scripts, and writing the list in
@@ -1621,15 +1590,7 @@ proc CompareVHDL {file1 file2} {
 ## @param      o_dir  The final destination
 ##
 proc Copy {i_dirs o_dir} {
-  foreach i_dir $i_dirs {
-    if {[file isdirectory $i_dir] && [file isdirectory $o_dir]} {
-      if {([file tail $i_dir] == [file tail $o_dir]) || ([file exists $o_dir/[file tail $i_dir]] && [file isdirectory $o_dir/[file tail $i_dir]])} {
-        file delete -force $o_dir/[file tail $i_dir]
-      }
-    }
-
-    file copy -force $i_dir $o_dir
-  }
+  return [Utils::Copy $i_dirs $o_dir]
 }
 
 ## @brief Read a XML list file and copy files to destination
@@ -2047,36 +2008,7 @@ proc StripChebyGeneratedHeader {lines} {
 #
 # @return                      1 if the files are equivalent, 0 otherwise.
 proc FilesAreSemanticallyEqual {file1 file2 {skip_cheby_header 0}} {
-  if {![file exists $file1] || ![file exists $file2]} {
-    return 0
-  }
-  set fa [open $file1 r]
-  set fb [open $file2 r]
-  set la [list]
-  set lb [list]
-  while {[gets $fa line] != -1} {
-    set line [string trimright $line]
-    if {[string trim $line] eq ""} { continue }
-    lappend la $line
-  }
-  while {[gets $fb line] != -1} {
-    set line [string trimright $line]
-    if {[string trim $line] eq ""} { continue }
-    lappend lb $line
-  }
-  close $fa
-  close $fb
-  if {$skip_cheby_header} {
-    set la [StripChebyGeneratedHeader $la]
-    set lb [StripChebyGeneratedHeader $lb]
-  }
-  if {[llength $la] != [llength $lb]} {
-    return 0
-  }
-  foreach x $la y $lb {
-    if {$x ne $y} { return 0 }
-  }
-  return 1
+  return [Utils::FilesAreSemanticallyEqual $file1 $file2 $skip_cheby_header]
 }
 
 ## @brief Read .chb (Cheby) list files and either regenerate or check the
@@ -2311,11 +2243,7 @@ proc DescriptionFromConf {conf_file} {
 #
 # @return             The value in the dictionary corresponding to the provided key
 proc DictGet {dictName keyName {default ""}} {
-  if {[dict exists $dictName $keyName]} {
-    return [dict get $dictName $keyName]
-  } else {
-    return $default
-  }
+  return [Utils::DictGet $dictName $keyName $default]
 }
 
 ## Sorts a dictionary
@@ -2324,11 +2252,7 @@ proc DictGet {dictName keyName {default ""}} {
 #  @param[in]    args the arguments to pass to lsort, e.g. -ascii, -dictionary, -decreasing
 #  @returns a new dictionary with the keys sorted according to the arguments
 proc DictSort {dict args} {
-  set res {}
-  foreach key [lsort {*}$args [dict keys $dict]] {
-    dict set res $key [dict get $dict $key]
-  }
-  set res
+  return [Utils::DictSort $dict {*}$args]
 }
 
 ## @brief Checks the Doxygen version installed in this machine
@@ -2382,7 +2306,18 @@ proc eos {command {attempt 1}} {
 
 ## @brief Quote a string for a POSIX shell single-quoted literal.
 proc ShellSingleQuote {s} {
-  return "'[string map {' '\\''} $s]'"
+  return [System::ShellSingleQuote $s]
+}
+
+## @brief Handle shell commands
+#
+# It can be used with lassign like this: lassign [Execute \<command\> ] ret result
+#
+#  @param[in] args: the shell command
+#
+#  @returns the output of the command
+proc Execute {args} {
+  return [System::Execute {*}$args]
 }
 
 ## @brief Run an external command using the user's shell environment.
@@ -2395,56 +2330,8 @@ proc ShellSingleQuote {s} {
 # Important: the bash -c script must be passed as ONE Tcl list element, otherwise
 # Tcl word-splits it and bash only runs the first token (e.g. bare `env`).
 proc ExecuteRetUserEnv {args} {
-  global env
-  if {![IsVivado]} {
-    return [ExecuteRet {*}$args]
-  }
-
-  set run_args $args
-  set tool [lindex $args 0]
-  if {[regexp {\.py$} $tool]} {
-    if {[info exists env(HOG_PYTHON)] && $env(HOG_PYTHON) ne ""} {
-      set py $env(HOG_PYTHON)
-    } else {
-      set py /usr/bin/python3
-    }
-    set run_args [linsert $args 0 $py]
-  }
-
-  set quoted [list]
-  foreach a $run_args {
-    lappend quoted [ShellSingleQuote $a]
-  }
-  set inner [join $quoted { }]
-
-  if {[OS] eq "windows"} {
-    return [ExecuteRet {*}[list cmd /c $inner]]
-  }
-
-  # Vivado sets PYTHON/PYTHONPATH/PYTHONHOME to its bundled 3.8.3. Clear them
-  # and put system bins first so cheby sees system packages (e.g. PyYAML).
-  set cmd "env -u PYTHONHOME -u PYTHONPATH -u PYTHON \
-PATH=/usr/local/bin:/usr/bin:/bin:\$PATH $inner"
-  return [ExecuteRet {*}[list /bin/bash -c $cmd]]
+  return [System::ExecuteRetUserEnv {*}$args]
 }
-
-## @brief Handle shell commands
-#
-# It can be used with lassign like this: lassign [Execute \<command\> ] ret result
-#
-#  @param[in] args: the shell command
-#
-#  @returns the output of the command
-proc Execute {args} {
-  global env
-  lassign [ExecuteRet {*}$args] ret result
-  if {$ret != 0} {
-    Msg Error "Command [join $args] returned error code: $ret"
-  }
-
-  return $result
-}
-
 
 ## @brief Handle shell commands
 #
@@ -2454,16 +2341,7 @@ proc Execute {args} {
 #
 #  @returns a list of 2 elements: the return value (0 if no error occurred) and the output of the command
 proc ExecuteRet {args} {
-  global env
-  if {[llength $args] == 0} {
-    Msg CriticalWarning "No argument given"
-    set ret -1
-    set result ""
-  } else {
-    set ret [catch {exec -ignorestderr {*}$args} result]
-  }
-
-  return [list $ret $result]
+  return [System::ExecuteRet {*}$args]
 }
 
 ## @brief Extract the [files] section from a sim list file
@@ -2503,18 +2381,7 @@ proc ExtractFilesSection {file_data} {
 # @return         a list containing: Major minor patch v.
 #
 proc ExtractVersionFromTag {tag} {
-  if {[regexp {^(?:b(\d+))?v0*(\d+)\.0*(\d+).0*(\d+)(?:-\d+)?$} $tag -> mr M m p]} {
-    if {$mr eq ""} {
-      set mr 0
-    }
-  } else {
-    Msg Warning "Repository tag $tag is not in a Hog-compatible format."
-    set mr -1
-    set M -1
-    set m -1
-    set p -1
-  }
-  return [list $M $m $p $mr]
+  return [Version::ExtractVersionFromTag $tag]
 }
 
 
@@ -2525,16 +2392,7 @@ proc ExtractVersionFromTag {tag} {
 #
 #  @returns 1 if file was committed and 0 if file was not committed
 proc FileCommitted {File} {
-  set Ret 1
-  set currentDir [pwd]
-  cd [file dirname [file normalize $File]]
-  set GitLog [Git ls-files [file tail $File]]
-  if {$GitLog == ""} {
-    Msg CriticalWarning "File [file normalize $File] is not in the git repository. Please add it with:\n git add [file normalize $File]\n"
-    set Ret 0
-  }
-  cd $currentDir
-  return $Ret
+  return [Git::IsFileCommitted $File]
 }
 
 # @brief Returns the common child of two git commits
@@ -2542,20 +2400,7 @@ proc FileCommitted {File} {
 # @param[in] SHA1 The first commit
 # @param[in] SHA2 The second commit
 proc FindCommonGitChild {SHA1 SHA2} {
-  # Get the list of all commits in the repository
-  set commits [Git {log --oneline --merges}]
-  set ancestor 0
-  # Iterate over each commit
-  foreach line [split $commits "\n"] {
-    set commit [lindex [split $line] 0]
-
-    # Check if both SHA1 and SHA2 are ancestors of the commit
-    if {[IsCommitAncestor $SHA1 $commit] && [IsCommitAncestor $SHA2 $commit]} {
-      set ancestor $commit
-      break
-    }
-  }
-  return $ancestor
+  return [Git::FindCommonChild $SHA1 $SHA2]
 }
 
 
@@ -2565,30 +2410,7 @@ proc FindCommonGitChild {SHA1 SHA2} {
 # @param[in  pattern A pattern, as defined by the glob command, that the files must match
 # Credit: https://stackexchange.com/users/14219/jackson
 proc findFiles {basedir pattern} {
-  # Fix the directory name, this ensures the directory name is in the
-  # native format for the platform and contains a final directory seperator
-  set basedir [string trimright [file join [file normalize $basedir] { }]]
-  set fileList {}
-
-  # Look in the current directory for matching files, -type {f r}
-  # means ony readable normal files are looked at, -nocomplain stops
-  # an error being thrown if the returned list is empty
-  foreach fileName [glob -nocomplain -type {f r} -path $basedir $pattern] {
-    lappend fileList $fileName
-  }
-
-  # Now look for any sub direcories in the current directory
-  foreach dirName [glob -nocomplain -type {d  r} -path $basedir *] {
-    # Recusively call the routine on the sub directory and append any
-    # new files to the results
-    set subDirList [findFiles $dirName $pattern]
-    if {[llength $subDirList] > 0} {
-      foreach subDirFile $subDirList {
-        lappend fileList $subDirFile
-      }
-    }
-  }
-  return $fileList
+  return [Utils::FindFiles $basedir $pattern]
 }
 
 ## @brief determine file type from extension
@@ -2665,35 +2487,14 @@ proc FindFileType {file_name} {
 #
 # @param[in] versions The list of versions
 proc FindNewestVersion {versions} {
-  set new_ver 00000000
-  foreach ver $versions {
-    # tclint-disable-next-line redundant-expr
-    if {[expr 0x$ver > 0x$new_ver]} {
-      set new_ver $ver
-    }
-  }
-  return $new_ver
+  return [Version::FindNewestVersion $versions]
 }
 
 # Find repo root by walking up from a start dir until we see Top/ and Projects/.
 # For absolute paths we do not normalize, so the path form is preserved and [file exists]
 # sees the same view as the script was loaded from.
 proc FindRepoRoot {start_dir} {
-  if {[file pathtype $start_dir] eq "relative"} {
-    set dir [file normalize [file join [pwd] $start_dir]]
-  } else {
-    set dir $start_dir
-  }
-  while {1} {
-    if {[file exists [file join $dir Top]] && [file exists [file join $dir Projects]]} {
-      return $dir
-    }
-    set parent [file dirname $dir]
-    if {$parent eq $dir} {
-      return ""
-    }
-    set dir $parent
-  }
+  return [Git::FindRepoRoot $start_dir]
 }
 
 ## @brief Set VHDL version to 2008 for *.vhd files
@@ -3119,17 +2920,7 @@ proc LoadCustomCommandFile {file parameters} {
 #
 #  @param[in]    commit The commit
 proc GetDateAndTime {commit} {
-  set clock_seconds [clock seconds]
-
-  if {[GitVersion 2.9.3]} {
-    set date [Git "log -1 --format=%cd --date=format:%d%m%Y $commit"]
-    set timee [Git "log -1 --format=%cd --date=format:00%H%M%S $commit"]
-  } else {
-    Msg Warning "Found Git version older than 2.9.3. Using current date and time instead of commit time."
-    set date [clock format $clock_seconds -format {%d%m%Y}]
-    set timee [clock format $clock_seconds -format {00%H%M%S}]
-  }
-  return [list $date $timee]
+  return [Utils::GetCommitDateAndTime $commit]
 }
 
 ## @brief Gets a list of files contained in the current fileset that match a file name (passed as parameter)
@@ -3447,17 +3238,7 @@ proc GetGroupName {proj_dir repo_dir} {
 #  @return            the Hog describe of the project, with a "-dirty" suffix if the project files are not clean
 #
 proc GetHogDescribe {proj_dir {repo_path .}} {
-  lassign [GetRepoVersions $proj_dir $repo_path] global_commit global_version
-  if {$global_commit == 0} {
-    # in case the repo is dirty, we use the last committed sha and add a -dirty suffix
-    set new_sha "[string toupper [GetSHA]]"
-    set suffix "-dirty"
-  } else {
-    set new_sha [string toupper $global_commit]
-    set suffix ""
-  }
-  set describe "v[HexVersionToString $global_version]-$new_sha$suffix"
-  return $describe
+  return [Utils::GetHogDescribe $proj_dir $repo_path]
 }
 
 ## @brief Extract files, libraries and properties from the project's list files
@@ -3777,19 +3558,7 @@ proc GetLinkedFile {link_file} {
 # @return 1 if property is not set else the value of MaxThreads
 #
 proc GetMaxThreads {proj_dir} {
-  set maxThreads 1
-  if {[file exists $proj_dir/hog.conf]} {
-    set properties [ReadConf [lindex [GetConfFiles $proj_dir] 0]]
-    if {[dict exists $properties parameters]} {
-      set propDict [dict get $properties parameters]
-      if {[dict exists $propDict MAX_THREADS]} {
-        set maxThreads [dict get $propDict MAX_THREADS]
-      }
-    }
-  } else {
-    Msg Warning "File $proj_dir/hog.conf not found. Max threads will be set to default value 1"
-  }
-  return $maxThreads
+  return [Conf::GetMaxThreads $proj_dir]
 }
 
 
@@ -3801,11 +3570,7 @@ proc GetMaxThreads {proj_dir} {
 # @return    a list of all modified files matching the pattern
 #
 proc GetModifiedFiles {{repo_path "."} {pattern "."}} {
-  set old_path [pwd]
-  cd $repo_path
-  set ret [Git "ls-files --modified $pattern"]
-  cd $old_path
-  return $ret
+  return [Git::GetModifiedFiles $repo_path $pattern]
 }
 
 # @brief Gets the command argv list and returns a list of
@@ -4212,47 +3977,7 @@ proc GetProjectFlavour {proj_name} {
 #
 #  @return  returns the project version
 proc GetProjectVersion {proj_dir repo_path {ext_path ""} {sim 0}} {
-  if {![file exists $proj_dir]} {
-    Msg CriticalWarning "$proj_dir not found"
-    return -1
-  }
-  set old_dir [pwd]
-  cd $proj_dir
-
-  #The latest version the repository
-  lassign [GitRet {describe --tags --abbrev=0 --match "v*"}] ret result
-  if {$ret != 0} {
-    Msg CriticalWarning "No Hog versioning tags (v*) in repo"
-    return -1
-  }
-
-  set v_last [ExtractVersionFromTag $result]
-  lassign [GetRepoVersions $proj_dir $repo_path $ext_path $sim] sha ver
-  if {$sha == 0} {
-    Msg Warning "Repository is not clean"
-    cd $old_dir
-    return -1
-  }
-
-  #The project version
-  set v_proj [ExtractVersionFromTag v[HexVersionToString $ver]]
-  set comp [CompareVersions $v_proj $v_last]
-  Msg Debug "Project version $v_proj, latest tag $v_last"
-  if {$comp == 1} {
-    Msg Debug "The specified project was modified since official version."
-    set ret 0
-  } else {
-    set ret v[HexVersionToString $ver]
-  }
-
-  if {$comp == 0} {
-    Msg Info "The specified project was modified in the latest official version $ret"
-  } elseif {$comp == -1} {
-    Msg Info "The specified project was modified in a past official version $ret"
-  }
-
-  cd $old_dir
-  return $ret
+  return [Version::GetProjectVersion $proj_dir $repo_path $ext_path $sim]
 }
 
 ## Get the versions for all libraries, submodules, etc. for a given project
@@ -4265,333 +3990,7 @@ proc GetProjectVersion {proj_dir repo_path {ext_path ""} {sim 0}} {
 #  @return  a list containing all the versions: global, top (hog.conf, pre and post tcl scripts, etc.), constraints,
 #           libraries, submodules, external, ipbus xml, user ip repos, cheby (hash and ver)
 proc GetRepoVersions {proj_dir repo_path {ext_path ""} {sim 0}} {
-  global NOT_CLEAN_WARNED
-  if {[catch {package require cmdline} ERROR]} {
-    puts "$ERROR\n If you are running this script on tclsh, you can fix this by installing 'tcllib'"
-    return 1
-  }
-
-  set old_path [pwd]
-  set conf_files [GetConfFiles $proj_dir]
-
-  # This will be the list of all the SHAs of this project, the most recent will be picked up as GLOBAL SHA
-  set SHAs ""
-  set versions ""
-
-  # Hog submodule
-  cd $repo_path
-
-  # Append the SHA in which Hog submodule was changed, not the submodule SHA
-  lappend SHAs [GetSHA {Hog}]
-  lappend versions [GetVerFromSHA $SHAs $repo_path]
-
-  cd "$repo_path/Hog"
-  if {[Git {status --untracked-files=no  --porcelain}] eq ""} {
-    Msg Debug "Hog submodule [pwd] clean."
-    lassign [GetVer ./] hog_ver hog_hash
-  } else {
-    Msg CriticalWarning "Hog submodule [pwd] not clean, commit hash will be set to 0."
-    set hog_hash "0000000"
-    set hog_ver "00000000"
-  }
-
-  cd $repo_path
-  # Collect all project-relevant files; the clean check will be deferred until all files are known
-  # set project_files $conf_files
-  foreach conf_file $conf_files {
-    if {[string match "$repo_path/*" $conf_file]} {
-      set conf_file [string replace $conf_file 0 [string length $repo_path]]
-    }
-    lappend project_files $conf_file
-  }
-
-  lappend project_files Hog
-
-  # Top project directory
-  lassign [GetVer [join $conf_files]] top_ver top_hash
-  lappend SHAs $top_hash
-  lappend versions $top_ver
-
-  # Read list files
-  set libs ""
-  set vers ""
-  set hashes ""
-  # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-  lassign [GetHogFiles -list_files "*.src" -sha_mode "$proj_dir/list/" $repo_path] src_files dummy
-  dict for {f files} $src_files {
-    # library names have a .src extension in values returned by GetHogFiles
-    set name [file rootname [file tail $f]]
-    if {[file ext $f] == ".oth"} {
-      set name "OTHERS"
-    }
-    lassign [GetVer $files] ver hash
-    # Msg Info "Found source list file $f, version: $ver commit SHA: $hash"
-    lappend libs $name
-    lappend versions $ver
-    lappend vers $ver
-    lappend hashes $hash
-    lappend SHAs $hash
-    set relative_files ""
-    foreach fil $files {
-      if {[string match "$repo_path/*" $fil]} {
-        set fil [string replace $fil 0 [string length $repo_path]]
-      }
-      lappend relative_files $fil
-    }
-
-    lappend project_files $f {*}$relative_files
-  }
-
-  # Read constraint list files
-  set cons_hashes ""
-  # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-  lassign [GetHogFiles -list_files "*.con" -sha_mode "$proj_dir/list/" $repo_path] cons_files dummy
-  dict for {f files} $cons_files {
-    #library names have a .con extension in values returned by GetHogFiles
-    set name [file rootname [file tail $f]]
-    lassign [GetVer $files] ver hash
-    #Msg Info "Found constraint list file $f, version: $ver commit SHA: $hash"
-    if {$hash eq ""} {
-      Msg CriticalWarning "Constraints file $f not found in Git."
-    }
-    lappend cons_hashes $hash
-    lappend SHAs $hash
-    lappend versions $ver
-    set relative_files ""
-    foreach fil $files {
-      if {[string match "$repo_path/*" $fil]} {
-        set fil [string replace $fil 0 [string length $repo_path]]
-      }
-      lappend relative_files $fil
-    }
-    lappend project_files $f {*}$relative_files
-  }
-
-  # Read simulation list files
-  if {$sim == 1} {
-    set sim_hashes ""
-    # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-    lassign [GetHogFiles -list_files "*.sim" -sha_mode "$proj_dir/list/" $repo_path] sim_files dummy
-    dict for {f files} $sim_files {
-      #library names have a .sim extension in values returned by GetHogFiles
-      set name [file rootname [file tail $f]]
-      lassign [GetVer $files] ver hash
-      #Msg Info "Found simulation list file $f, version: $ver commit SHA: $hash"
-      lappend sim_hashes $hash
-      lappend SHAs $hash
-      lappend versions $ver
-      set relative_files ""
-      foreach fil $files {
-        if {[string match "$repo_path/*" $fil]} {
-          set fil [string replace $fil 0 [string length $repo_path]]
-        }
-        lappend relative_files $fil
-      }
-      lappend project_files $f {*}$relative_files
-    }
-  }
-
-
-  #Of all the constraints we get the most recent
-  if {[IsInList {} $cons_hashes]} {
-    #" Fake comment for Visual Code Studio
-    Msg CriticalWarning "No hashes found for constraints files (not in git)"
-    set cons_hash ""
-  } else {
-    set cons_hash [string tolower [Git "log --format=%h -1 $cons_hashes"]]
-  }
-  set cons_ver [GetVerFromSHA $cons_hash $repo_path]
-  #Msg Info "Among all the constraint list files, if more than one, the most recent version was chosen: $cons_ver commit SHA: $cons_hash"
-
-  # Read external library files
-  set ext_hashes ""
-  set ext_files [glob -nocomplain "$proj_dir/list/*.ext"]
-  set ext_names ""
-
-  foreach f $ext_files {
-    set name [file rootname [file tail $f]]
-    set hash [GetSHA $f]
-    #Msg Info "Found source file $f, commit SHA: $hash"
-    lappend ext_names $name
-    lappend ext_hashes $hash
-    lappend SHAs $hash
-    set ext_ver [GetVerFromSHA $hash $repo_path]
-    lappend versions $ext_ver
-    lappend project_files $f
-
-    set fp [open $f r]
-    set file_data [read $fp]
-    close $fp
-    set data [split $file_data "\n"]
-    #Msg Info "Checking checksums of external library files in $f"
-    foreach line $data {
-      if {![regexp {^ *$} $line] & ![regexp {^ *\#} $line]} {
-        #Exclude empty lines and comments
-        set file_and_prop [regexp -all -inline {\S+} $line]
-        set hdlfile [lindex $file_and_prop 0]
-        set hdlfile $ext_path/$hdlfile
-        if {[file exists $hdlfile]} {
-          set hash [lindex $file_and_prop 1]
-          set current_hash [Md5Sum $hdlfile]
-          if {[string first $hash $current_hash] == -1} {
-            Msg CriticalWarning "File $hdlfile has a wrong hash. Current checksum: $current_hash, expected: $hash"
-          }
-        }
-      }
-    }
-  }
-
-  # Ipbus XML
-  if {[llength [glob -nocomplain $proj_dir/list/*.ipb]] > 0} {
-    #Msg Info "Found IPbus XML list file, evaluating version and SHA of listed files..."
-    lassign [GetHogFiles -list_files "*.ipb" -sha_mode "$proj_dir/list/" $repo_path] xml_files dummy
-    set xml_source_files [dict get $xml_files "xml.ipb"]
-    lassign [GetVer $xml_source_files] xml_ver xml_hash
-    lappend SHAs $xml_hash
-    lappend versions $xml_ver
-    set relative_files ""
-    foreach fil $xml_source_files {
-      if {[string match "$repo_path/*" $fil]} {
-        set fil [string replace $fil 0 [string length $repo_path]]
-      }
-      lappend relative_files $fil
-    }
-    lappend project_files {*}[glob $proj_dir/list/*.ipb] {*}$relative_files
-    #Msg Info "Found IPbus XML SHA: $xml_hash and version: $xml_ver."
-  } else {
-    Msg Debug "This project does not use IPbus XMLs"
-    set xml_ver ""
-    set xml_hash ""
-  }
-
-  # Cheby register-map sources
-  if {[llength [glob -nocomplain $proj_dir/list/*.chb]] > 0} {
-    lassign [GetHogFiles -list_files "*.chb" -sha_mode "$proj_dir/list/" $repo_path] cheby_files dummy
-    if {[dict exists $cheby_files "cheby.chb"]} {
-      set cheby_source_files [dict get $cheby_files "cheby.chb"]
-      lassign [GetVer $cheby_source_files] cheby_ver cheby_hash
-      lappend SHAs $cheby_hash
-      lappend versions $cheby_ver
-      lappend project_files {*}[glob $proj_dir/list/*.chb] {*}$cheby_source_files
-    } else {
-      set cheby_ver ""
-      set cheby_hash ""
-    }
-  } else {
-    Msg Info "This project does not use Cheby register maps"
-    set cheby_ver ""
-    set cheby_hash ""
-  }
-
-  set user_ip_repos ""
-  set user_ip_repo_hashes ""
-  set user_ip_repo_vers ""
-  # User IP Repository (Vivado only, hog.conf only)
-  if {[file exists [lindex $conf_files 0]]} {
-    set PROPERTIES [ReadConf [lindex $conf_files 0]]
-    if {[dict exists $PROPERTIES main]} {
-      set main [dict get $PROPERTIES main]
-      dict for {p v} $main {
-        if {[string tolower $p] == "ip_repo_paths"} {
-          foreach repo $v {
-            if {[file isdirectory "$repo_path/$repo"]} {
-              set repo_file_list [glob -nocomplain "$repo_path/$repo/*"]
-              if {[llength $repo_file_list] == 0} {
-                Msg Warning "IP_REPO_PATHS property set to $repo in hog.conf but directory is empty."
-              } else {
-                lappend user_ip_repos "$repo_path/$repo"
-              }
-            }
-          }
-        }
-      }
-    }
-
-    # For each defined IP repository get hash and version if directory exists and not empty
-    foreach repo $user_ip_repos {
-      if {[file isdirectory $repo]} {
-        set repo_file_list [glob -nocomplain "$repo/*"]
-        if {[llength $repo_file_list] != 0} {
-          lassign [GetVer $repo] ver sha
-          lappend user_ip_repo_hashes $sha
-          lappend user_ip_repo_vers $ver
-          lappend versions $ver
-          lappend project_files $repo
-        } else {
-          Msg Warning "IP_REPO_PATHS property set to $repo in hog.conf but directory is empty."
-        }
-      } else {
-        Msg Warning "IP_REPO_PATHS property set to $repo in hog.conf but directory does not exist."
-      }
-    }
-  }
-
-  cd $repo_path
-  # Check cleanliness only for the files that belong to this project
-  set dirty ""
-  # if {[OS] == "windows"} {
-  #   set chunk_size 10
-  #   for {set i 0} {$i < [llength $project_files]} {incr i $chunk_size} {
-  #     set chunk [lrange $project_files $i [expr {$i + $chunk_size - 1}]]
-  #     append dirty [Git "status --untracked-files=no --porcelain" $chunk]
-  #   }
-  # } else {
-  append dirty [Git "status --untracked-files=no --porcelain" $project_files]
-  # }
-
-  if {$dirty eq ""} {
-    Msg Debug "Project-relevant files are clean."
-    set clean 1
-  } else {
-    if {![info exists NOT_CLEAN_WARNED]} {
-      Msg CriticalWarning "Project-relevant files not clean, commit hash and version will be set to 0."
-      set NOT_CLEAN_WARNED 1
-    }
-    set clean 0
-  }
-
-  #The global SHA and ver is the most recent among everything
-  if {$clean == 1} {
-    set found 0
-    while {$found == 0} {
-      set global_commit [Git "log --topo-order --format=%h -1 --abbrev=7 $SHAs"]
-      foreach sha $SHAs {
-        set found 1
-        if {![IsCommitAncestor $sha $global_commit]} {
-          set common_child [FindCommonGitChild $global_commit $sha]
-          if {$common_child == 0} {
-            Msg CriticalWarning "The commit $sha is not an ancestor of the global commit $global_commit, which is OK. \
-            But $sha and $global_commit do not have any common child, which is NOT OK. \
-            This is probably do to a REBASE that is forbidden in Hog methodology as it changes git history. \
-            Hog cannot guarantee the accuracy of the SHAs. \
-            A way to fix this is to make a commit that touches all the projects in the repositories (e.g. change the Hog version), \
-            but please do not rebase in the official branches in the future."
-          } else {
-            Msg Info "The commit $sha is not an ancestor of the global commit $global_commit, adding the first common child $common_child instead..."
-            lappend SHAs $common_child
-          }
-          set found 0
-
-          break
-        }
-      }
-    }
-    set global_version [FindNewestVersion $versions]
-  } else {
-    set global_commit "0000000"
-    set global_version "00000000"
-  }
-
-  cd $old_path
-
-  set top_hash [format %+07s $top_hash]
-  set cons_hash [format %+07s $cons_hash]
-  return [list $global_commit $global_version \
-    $hog_hash $hog_ver $top_hash $top_ver \
-    $libs $hashes $vers $cons_ver $cons_hash \
-    $ext_names $ext_hashes $xml_hash $xml_ver \
-    $user_ip_repos $user_ip_repo_hashes $user_ip_repo_vers \
-    $cheby_hash $cheby_ver]
+  return [Version::GetRepoVersions $proj_dir $repo_path $ext_path $sim]
 }
 
 ## @brief Get git SHA of a subset of list file
@@ -4601,58 +4000,7 @@ proc GetRepoVersions {proj_dir repo_path {ext_path ""} {sim 0}} {
 # @return         the value of the desired SHA
 #
 proc GetSHA {{path ""}} {
-  set old_path [pwd]
-  if {$path == ""} {
-    lassign [GitRet {log --format=%h --abbrev=7 -1}] status result
-    if {$status == 0} {
-      return [string tolower $result]
-    } else {
-      Msg Error "Something went wrong while finding the latest SHA. Does the repository have a commit?"
-      exit 1
-    }
-  }
-
-  # Get repository top level
-  set repo_path [lindex [Git {rev-parse --show-toplevel}] 0]
-  cd $repo_path
-  set paths {}
-  # Retrieve the list of submodules in the repository
-  foreach f $path {
-    set file_in_module 0
-    if {[file exists .gitmodules]} {
-      lassign [GitRet "config --file .gitmodules --get-regexp path"] status result
-      if {$status == 0} {
-        set submodules [split $result "\n"]
-      } else {
-        set submodules ""
-        Msg Warning "Something went wrong while trying to find submodules: $result"
-      }
-
-      foreach mod $submodules {
-        set module [lindex $mod 1]
-        if {[string first "$repo_path/$module" $f] == 0} {
-          # File is in a submodule. Append
-          set file_in_module 1
-          lappend paths "$module"
-          break
-        }
-      }
-    }
-    if {$file_in_module == 0} {
-      #File is not in a submodule
-      lappend paths $f
-    }
-  }
-
-  lassign [GitRet {log --format=%h --abbrev=7 -1} $paths] status result
-  if {$status == 0} {
-    return [string tolower $result]
-  } else {
-    Msg Error "Something went wrong while finding the latest SHA. Does the repository have a commit?"
-    exit 1
-  }
-  cd $old_path
-  return [string tolower $result]
+  return [Git::GetSHA $path]
 }
 
 ## @brief Returns the list of Simulators supported by Vivado
@@ -4697,22 +4045,7 @@ proc GetTopModule {} {
 # @return  a list: the git SHA, the version in hex format
 #
 proc GetVer {path {force_develop 0}} {
-  set SHA [GetSHA $path]
-  #oldest tag containing SHA
-  if {$SHA eq ""} {
-    Msg CriticalWarning "Empty SHA found for ${path}. Commit to Git to resolve this warning."
-  }
-  set old_path [pwd]
-  set p [lindex $path 0]
-  if {[file isdirectory $p]} {
-    cd $p
-  } else {
-    cd [file dirname $p]
-  }
-  set repo_path [Git {rev-parse --show-toplevel}]
-  cd $old_path
-
-  return [list [GetVerFromSHA $SHA $repo_path $force_develop] $SHA]
+  return [Version::GetPathVersion $path $force_develop]
 }
 
 ## @brief Get git version and commit hash of a specific commit give the SHA
@@ -4724,203 +4057,7 @@ proc GetVer {path {force_develop 0}} {
 # @return  a list: the git SHA, the version in hex format
 #
 proc GetVerFromSHA {SHA repo_path {force_develop 0}} {
-  global NO_HOG_VER_TAG_WARNED
-  if {$SHA eq ""} {
-    Msg CriticalWarning "Empty SHA found"
-    set ver "v0.0.0"
-  } else {
-    lassign [GitRet "tag --sort=creatordate --contain $SHA -l v*.*.* -l b*v*.*.*"] status result
-
-    if {$status == 0} {
-      if {[regexp {^ *$} $result]} {
-        # We do not want the most recent tag, we want the biggest value
-        lassign [GitRet "log --oneline --pretty=\"%d\""] status2 tag_list
-        #Msg Status "List of all tags including $SHA: $tag_list."
-        #cleanup the list and get only the tags
-        set pattern {tag: v\d+\.\d+\.\d+}
-        set real_tag_list {}
-        foreach x $tag_list {
-          set x_untrimmed [regexp -all -inline $pattern $x]
-          regsub "tag: " $x_untrimmed "" x_trimmed
-          set tt [lindex $x_trimmed 0]
-          if {![string equal $tt ""]} {
-            lappend real_tag_list $tt
-            #puts "<$tt>"
-          }
-        }
-        Msg Debug "Cleaned up list: $real_tag_list."
-        # Sort the tags in version order
-        set sorted_tags [lsort -decreasing -command CompareVersions $real_tag_list]
-
-        Msg Debug "Sorted Tag list: $sorted_tags"
-        # Select the newest tag in terms of number, not time
-        set tag [lindex $sorted_tags 0]
-
-        # Msg Debug "Chosen Tag $tag"
-        set pattern {v\d+\.\d+\.\d+}
-        if {![regexp $pattern $tag]} {
-          if {![info exists NO_HOG_VER_TAG_WARNED]} {
-            Msg CriticalWarning "No Hog version tags found in this repository."
-            set NO_HOG_VER_TAG_WARNED 1
-          }
-          set ver v0.0.0
-        } else {
-          lassign [ExtractVersionFromTag $tag] M m p mr
-          # Open repo.conf and check prefixes
-          set repo_conf $repo_path/Top/repo.conf
-
-          # Check if the develop/master scheme is used and where is the merge directed to
-          # Default values
-          set hotfix_prefix "hotfix/"
-          set minor_prefix "minor_version/"
-          set major_prefix "major_version/"
-          set is_hotfix 0
-          set enable_develop_branch $force_develop
-
-          set branch_name [Git {rev-parse --abbrev-ref HEAD}]
-
-          if {[file exists $repo_conf]} {
-            set PROPERTIES [ReadConf $repo_conf]
-            # [main] section
-            if {[dict exists $PROPERTIES main]} {
-              set mainDict [dict get $PROPERTIES main]
-
-              # ENABLE_DEVELOP_ BRANCH property
-              if {[dict exists $mainDict ENABLE_DEVELOP_BRANCH]} {
-                set enable_develop_branch [dict get $mainDict ENABLE_DEVELOP_BRANCH]
-              }
-              # More properties in [main] here ...
-            }
-
-            # [prefixes] section
-            if {[dict exists $PROPERTIES prefixes]} {
-              set prefixDict [dict get $PROPERTIES prefixes]
-
-              if {[dict exists $prefixDict HOTFIX]} {
-                set hotfix_prefix [dict get $prefixDict HOTFIX]
-              }
-              if {[dict exists $prefixDict MINOR_VERSION]} {
-                set minor_prefix [dict get $prefixDict MINOR_VERSION]
-              }
-              if {[dict exists $prefixDict MAJOR_VERSION]} {
-                set major_prefix [dict get $prefixDict MAJOR_VERSION]
-              }
-              # More properties in [prefixes] here ...
-            }
-          }
-
-          if {[string match "HEAD" $branch_name]} {
-            Msg Debug "Detached HEAD detected - attempting to find branch name"
-
-            # if the branch_name is HEAD (not a legal branch name btw)
-            # then the branch has been checked out in a detached head state
-            # this is a fallback condition to enable finding the branch name that the commit is linked too
-            set log_refs [Git {show -s --pretty=%D HEAD}]
-            set branch_list [split $log_refs ","]
-            Msg Debug "list of possible branch refs $log_refs"
-
-            # iterate over all possible refs and match against all prefix types
-            # set branch name as matched prefix if and only if one match is found
-
-            set match_count 0
-            set match_prefixes [list $hotfix_prefix $minor_prefix $major_prefix]
-            set prev_branch_name $branch_name
-
-            foreach br $branch_list {
-              foreach pr $match_prefixes {
-                if {[string match "$pr*" [string trim $br]]} {
-                  set branch_name [string trim $br]
-                  incr match_count 1
-                }
-              }
-            }
-
-            if {!$match_count == 1} {
-              set branch_name $prev_branch_name
-              Msg Debug "Branch name not found. Using $branch_name"
-            } else {
-              Msg Debug "Branch name found: $branch_name"
-            }
-          }
-
-          if {$enable_develop_branch == 1} {
-            if {[string match "$hotfix_prefix*" $branch_name]} {
-              set is_hotfix 1
-            }
-          }
-
-          if {[string match "$major_prefix*" $branch_name]} {
-            # If major prefix is used, we increase M regardless of anything else
-            set version_level major
-          } elseif {[string match "$minor_prefix*" $branch_name] || ($enable_develop_branch == 1 && $is_hotfix == 0)} {
-            # This is tricky. We increase m if the minor prefix is used or if we are in develop mode and this IS NOT a hotfix
-            set version_level minor
-          } else {
-            # This is even trickier... We increase p if no prefix is used AND we are not in develop mode or if we are in develop mode this IS a Hotfix
-            set version_level patch
-          }
-
-          if {$M == -1} {
-            Msg CriticalWarning "Tag $tag does not contain a Hog compatible version in this repository."
-            exit
-            #set ver v0.0.0
-          } elseif {$mr == 0} {
-            switch $version_level {
-              minor {
-                incr m
-                set p 0
-              }
-              major {
-                incr M
-                set m 0
-                set p 0
-              }
-              default {
-                incr p
-              }
-            }
-          } else {
-            Msg Info "No tag contains $SHA, will use most recent tag $tag. As this is a candidate tag, the patch level will be kept at $p."
-          }
-          set ver v$M.$m.$p
-        }
-      } else {
-        #The tag in $result contains the current SHA
-        set vers [split $result "\n"]
-        set ver [lindex $vers 0]
-        foreach v $vers {
-          if {[regexp {^v.*$} $v]} {
-            set un_ver $ver
-            set ver $v
-            break
-          }
-        }
-      }
-    } else {
-      Msg CriticalWarning "Error while trying to find tag for $SHA"
-      set ver "v0.0.0"
-    }
-  }
-  lassign [ExtractVersionFromTag $ver] M m c mr
-
-  if {$mr > -1} {
-    # Candidate tab
-    set M [format %02X $M]
-    set m [format %02X $m]
-    set c [format %04X $c]
-  } elseif {$M > -1} {
-    # official tag
-    set M [format %02X $M]
-    set m [format %02X $m]
-    set c [format %04X $c]
-  } else {
-    Msg Warning "Tag does not contain a properly formatted version: $ver"
-    set M [format %02X 0]
-    set m [format %02X 0]
-    set c [format %04X 0]
-  }
-
-  return $M$m$c
+  return [Version::GetVerFromSHA $SHA $repo_path $force_develop]
 }
 
 ## @brief Handle git commands
@@ -4931,12 +4068,7 @@ proc GetVerFromSHA {SHA repo_path {force_develop 0}} {
 #
 #  @returns the output of the git command
 proc Git {command {files ""}} {
-  lassign [GitRet $command $files] ret result
-  if {$ret != 0} {
-    Msg Error "Code $ret returned by git running: $command -- $files"
-  }
-
-  return $result
+  return [Git::Run $command $files]
 }
 
 
@@ -5127,13 +4259,7 @@ proc GHDL {command logfile} {
 #
 #  @returns a list of 2 elements: the return value (0 if no error occurred) and the output of the git command
 proc GitRet {command {files ""}} {
-  global env
-  if {$files eq ""} {
-    set ret [catch {exec -ignorestderr git {*}$command} result]
-  } else {
-    set ret [catch {exec -ignorestderr git {*}$command -- {*}$files} result]
-  }
-  return [list $ret $result]
+  return [Git::RunRet $command $files]
 }
 
 ## @brief Check git version installed in this machine
@@ -5142,13 +4268,7 @@ proc GitRet {command {files ""}} {
 #
 # @return Returns 1, if the system git version is greater or equal to the target
 proc GitVersion {target_version} {
-  set ver [split $target_version "."]
-  set v [Git --version]
-  #Msg Info "Found Git version: $v"
-  set current_ver [split [lindex $v 2] "."]
-  set target [expr {[lindex $ver 0] * 100000 + [lindex $ver 1] * 100 + [lindex $ver 2]}]
-  set current [expr {[lindex $current_ver 0] * 100000 + [lindex $current_ver 1] * 100 + [lindex $current_ver 2]}]
-  return [expr {$target <= $current}]
+  return [Git::CheckVersion $target_version]
 }
 
 ## @brief Check if a file is present in an Rclone remote repository
@@ -5414,16 +4534,7 @@ proc HexVersionToString {version} {
 
 # @brief Import TCL Lib from an external installation for Libero, Synplify and Diamond
 proc ImportTclLib {} {
-  global env
-  if {[IsLibero] || [IsDiamond] || [IsSynplify]} {
-    if {[info exists env(HOG_TCLLIB_PATH)]} {
-      lappend auto_path $env(HOG_TCLLIB_PATH)
-      return 1
-    } else {
-      puts "ERROR: To run Hog with Microsemi Libero SoC or Lattice Diamond, you need to define the HOG_TCLLIB_PATH variable."
-      return 0
-    }
-  }
+  return [System::ImportTclLib]
 }
 
 # @brief Initialise the Launcher and returns a list of project parameters: directive project project_name group_name repo_path old_path bin_dir top_path cmd ide
@@ -5474,8 +4585,8 @@ proc InitLauncher {script tcl_path parameters commands argv {custom_commands ""}
         dict set common_directive_names $name $regular_expression
       }
     }
-    set directive_names [DictSort $directive_names]
-    set common_directive_names [DictSort $common_directive_names]
+    set directive_names [Utils::DictSort $directive_names]
+    set common_directive_names [Utils::DictSort $common_directive_names]
 
     #gets all the descriptions
     if {[regexp {\#\s*DESCRIPTION:\s*(.*)\s*} $l minc x]} {
@@ -5798,12 +4909,7 @@ proc InitLauncher {script tcl_path parameters commands argv {custom_commands ""}
 # @param[in] ancestor The potential ancestor commit
 # @param[in] commit   The potential descendant commit
 proc IsCommitAncestor {ancestor commit} {
-  lassign [GitRet "merge-base --is-ancestor $ancestor $commit"] status result
-  if {$status == 0} {
-    return 1
-  } else {
-    return 0
-  }
+  return [Git::IsCommitAncestor $ancestor $commit]
 }
 
 proc IsDiamond {} {
@@ -5822,30 +4928,7 @@ proc IsLibero {} {
 # @param[in] regex   An optional regex to match. If 0, the element should match exactly an object in the list
 # @param[in] nocase  If 1, perform case-insensitive comparison
 proc IsInList {element list {regex 0} {nocase 0}} {
-  foreach x $list {
-    if {$regex == 1} {
-      if {$nocase == 1} {
-        if {[regexp -nocase $x $element]} {
-          return 1
-        }
-      } else {
-        if {[regexp $x $element]} {
-          return 1
-        }
-      }
-    } elseif {$regex == 0} {
-      if {$nocase == 1} {
-        if {[string tolower $x] eq [string tolower $element]} {
-          return 1
-        }
-      } else {
-        if {$x eq $element} {
-          return 1
-        }
-      }
-    }
-  }
-  return 0
+  return [Utils::IsInList $element $list $regex $nocase]
 }
 
 
@@ -5874,10 +4957,7 @@ proc IsQuartus {} {
 #  @param[in]    the path to check
 #
 proc IsRelativePath {path} {
-  if {[string index $path 0] == "~"} {
-    return 0
-  }
-  return [expr {[file pathtype $path] eq "relative"}]
+  return [Utils::IsRelativePath $path]
 }
 
 ## @brief Returns true if the Synthesis tool is Synplify
@@ -7825,17 +6905,9 @@ proc ListProjects {{repo_path .} {print 1} {ret_conf 0} {silent 0}} {
 ## @brief Evaluates the md5 sum of a file
 #
 #  @param[in] file_name: the name of the file of which you want to evaluate the md5 checksum
+#  @return           the md5 checksum of the file
 proc Md5Sum {file_name} {
-  if {!([file exists $file_name])} {
-    Msg Warning "Could not find $file_name."
-    set file_hash -1
-  }
-  if {[catch {package require md5 2.0.7} result]} {
-    Msg Warning "Tcl package md5 version 2.0.7 not found ($result), will use command line..."
-    set hash [lindex [Execute md5sum $file_name] 0]
-  } else {
-    set file_hash [string tolower [md5::md5 -hex -file $file_name]]
-  }
+  return [Utils::Md5Sum $file_name]
 }
 
 ## @brief Merges two tcl dictionaries of lists
@@ -7849,20 +6921,7 @@ proc Md5Sum {file_name} {
 # @return  the merged dictionary
 #
 proc MergeDict {dict0 dict1 {remove_duplicates 1}} {
-  set outdict [dict merge $dict1 $dict0]
-  foreach key [dict keys $dict1] {
-    if {[dict exists $dict0 $key]} {
-      set temp_list [dict get $dict1 $key]
-      foreach item $temp_list {
-        # Avoid duplication
-        if {[IsInList $item [DictGet $outdict $key]] == 0 || $remove_duplicates == 0} {
-          # If the key exists in both dictionaries, append the item to the list
-          dict lappend outdict $key $item
-        }
-      }
-    }
-  }
-  return $outdict
+  return [Utils::MergeDict $dict0 $dict1 $remove_duplicates]
 }
 
 # @brief Move an element in the list to the end
@@ -7870,12 +6929,7 @@ proc MergeDict {dict0 dict1 {remove_duplicates 1}} {
 # @param[in] inputList the list
 # @param[in] element   the element to move to the end of the list
 proc MoveElementToEnd {inputList element} {
-  set index [lsearch $inputList $element]
-  if {$index != -1} {
-    set inputList [lreplace $inputList $index $index]
-    lappend inputList $element
-  }
-  return $inputList
+  return [Utils::MoveElementToEnd $inputList $element]
 }
 
 # @brief Open the project with the corresponding IDE
@@ -7912,8 +6966,7 @@ proc OpenProject {project_file repo_path} {
 
 ## @brief Return the operative system name
 proc OS {} {
-  global tcl_platform
-  return $tcl_platform(platform)
+  return [System::OS]
 }
 
 ## @brief Parse JSON file
@@ -7924,25 +6977,7 @@ proc OS {} {
 # @returns  -1 in case of failure, JSON KEY VALUE in case of success
 #
 proc ParseJSON {JSON_FILE JSON_KEY} {
-  set result [catch {package require Tcl 8.4} TclFound]
-  if {"$result" != "0"} {
-    Msg CriticalWarning "Cannot find Tcl package version equal or higher than 8.4.\n $TclFound\n Exiting"
-    return -1
-  }
-
-  set result [catch {package require json} JsonFound]
-  if {"$result" != "0"} {
-    Msg CriticalWarning "Cannot find JSON package equal or higher than 1.0.\n $JsonFound\n Exiting"
-    return -1
-  }
-  set JsonDict [json::json2dict $JSON_FILE]
-  set result [catch {dict get $JsonDict $JSON_KEY} RETURNVALUE]
-  if {"$result" != "0"} {
-    Msg CriticalWarning "Cannot find $JSON_KEY in $JSON_FILE\n Exiting"
-    return -1
-  } else {
-    return $RETURNVALUE
-  }
+  return [Utils::ParseJSON $JSON_FILE $JSON_KEY]
 }
 
 
@@ -8417,40 +7452,7 @@ proc ReadListFile {args} {
 # @param[in] quiet  if 1, does not print warnings when paths are of different types
 #
 proc Relative {base dst {quiet 0}} {
-  if {![string equal [file pathtype $base] [file pathtype $dst]]} {
-    if {$quiet == 0} {
-      Msg CriticalWarning "Unable to compute relation for paths of different path types: [file pathtype $base] vs. [file pathtype $dst], ($base vs. $dst)"
-    }
-    return ""
-  }
-
-  set base [file normalize [file join [pwd] $base]]
-  set dst [file normalize [file join [pwd] $dst]]
-
-  set save $dst
-  set base [file split $base]
-  set dst [file split $dst]
-
-  while {[string equal [lindex $dst 0] [lindex $base 0]]} {
-    set dst [lrange $dst 1 end]
-    set base [lrange $base 1 end]
-    if {![llength $dst]} {break}
-  }
-
-  set dstlen [llength $dst]
-  set baselen [llength $base]
-
-  if {($dstlen == 0) && ($baselen == 0)} {
-    set dst .
-  } else {
-    while {$baselen > 0} {
-      set dst [linsert $dst 0 ..]
-      incr baselen -1
-    }
-    set dst [eval [linsert $dst 0 file join]]
-  }
-
-  return $dst
+  return [Utils::Relative $base $dst $quiet]
 }
 
 ## @brief Returns the path of filePath relative to pathName
@@ -8459,11 +7461,7 @@ proc Relative {base dst {quiet 0}} {
 # @param[in] filePath   the path of filePath
 #
 proc RelativeLocal {pathName filePath} {
-  if {[string first [file normalize $pathName] [file normalize $filePath]] != -1} {
-    return [Relative $pathName $filePath]
-  } else {
-    return ""
-  }
+  return [Utils::RelativeLocal $pathName $filePath]
 }
 
 ## @brief Remove duplicates in a dictionary
@@ -8472,18 +7470,7 @@ proc RelativeLocal {pathName filePath} {
 #
 # @return the dictionary stripped of duplicates
 proc RemoveDuplicates {mydict} {
-  set new_dict [dict create]
-  foreach key [dict keys $mydict] {
-    set values [DictGet $mydict $key]
-    foreach value $values {
-      set idxs [lreverse [lreplace [lsearch -exact -all $values $value] 0 0]]
-      foreach idx $idxs {
-        set values [lreplace $values $idx $idx]
-      }
-    }
-    dict set new_dict $key $values
-  }
-  return $new_dict
+  return [Utils::RemoveDuplicates $mydict]
 }
 
 ## Reset files in the repository
@@ -8493,22 +7480,7 @@ proc RemoveDuplicates {mydict} {
 #  @return       Nothing
 #
 proc ResetRepoFiles {reset_file} {
-  if {[file exists $reset_file]} {
-    Msg Info "Found $reset_file, opening it..."
-    set fp [open $reset_file r]
-    set wild_cards [lsearch -all -inline -not -regexp [split [read $fp] "\n"] "^ *$"]
-    close $fp
-    Msg Info "Found the following files/wild cards to restore if modified: $wild_cards..."
-    foreach w $wild_cards {
-      set mod_files [GetModifiedFiles "." $w]
-      if {[llength $mod_files] > 0} {
-        Msg Info "Found modified $w files: $mod_files, will restore them..."
-        RestoreModifiedFiles "." $w
-      } else {
-        Msg Info "No modified $w files found."
-      }
-    }
-  }
+  return [Git::ResetRepoFiles $reset_file]
 }
 
 ## @brief Restore with checkout -- the files specified in pattern
@@ -8517,11 +7489,7 @@ proc ResetRepoFiles {reset_file} {
 # @param[in] pattern the pattern with wildcards that files should match
 #
 proc RestoreModifiedFiles {{repo_path "."} {pattern "."}} {
-  set old_path [pwd]
-  cd $repo_path
-  set ret [Git checkout $pattern]
-  cd $old_path
-  return
+  return [Git::RestoreModifiedFiles $repo_path $pattern]
 }
 
 ## Search the Hog projects inside a directory
@@ -9229,9 +8197,7 @@ proc WriteSimListFile {simset libs props simsets list_path repo_path {force 0}} 
 # @param[out] File The log file to write into the message
 # @param[in]  msg  The message text
 proc WriteToFile {File msg} {
-  set f [open $File a+]
-  puts $f $msg
-  close $f
+  Utils::WriteToFile $File $msg
 }
 
 ## Write the resource utilization table into a a file (Vivado only)
@@ -9296,7 +8262,7 @@ proc WriteUtilizationSummary {input output project_name run} {
 }
 
 # Check Git Version when sourcing hog.tcl
-if {[GitVersion 2.7.2] == 0} {
+if {[Git::CheckVersion 2.7.2] == 0} {
   Msg Error "Found Git version older than 2.7.2. Hog will not work as expected, exiting now."
 }
 
@@ -9307,21 +8273,5 @@ if {[GitVersion 2.7.2] == 0} {
 # If execution fails tries to run env -u LD_LIBRARY_PATH curl --silent --show-error, and returns "env -u LD_LIBRARY_PATH curl --silent --show-error" on success.
 # If both fail returns "curl", this will most probably generate failures later
 proc GetCurl {{gitlab_url "https://gitlab.com"}} {
-  if {[auto_execok curl] == ""} {
-    Msg Warning "Cannot find a working curl invocation"
-    return 0
-  }
-
-  if {[IsTclsh]} {
-    set cmd [list curl --silent --show-error]
-  } else {
-    set cmd [list env -u LD_LIBRARY_PATH curl --silent --show-error]
-  }
-
-  if {![catch {exec {*}$cmd -I $gitlab_url}]} {
-    return $cmd
-  } else {
-    Msg Warning "Impossible to contact $gitlab_url"
-    return 0
-  }
+  return [System::GetCurl $gitlab_url]
 }

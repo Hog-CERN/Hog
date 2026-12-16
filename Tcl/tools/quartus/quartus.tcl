@@ -128,8 +128,23 @@ namespace eval Tools::Quartus {
     FlowControl::Produce PROJECT_CREATED
     ConfigureProperties
     ConfigureScripts
+    Generics::Apply create
     # Assignments only reach the .qsf on export/close; the process may exit first.
     export_assignments
+  }
+
+  ## @brief Apply the Hog generics to the project, called by Generics::Apply
+  #
+  #  Quartus takes parameters one by one; 32'h values are passed as 32-bit binary strings.
+  #  @param[in] generics dict generic name -> value, from Generics::Build
+  #  @param[in] mode     create at project creation, synth before synthesis (unused)
+  proc SetGenerics {generics mode} {
+    dict for {name value} $generics {
+      if {[regexp {^32'h([0-9A-Fa-f]{8})$} $value -> hex]} {
+        binary scan [binary format H* $hex] B32 value
+      }
+      set_parameter -name $name $value
+    }
   }
 
   ## @brief Hook the Hog pre/post scripts into the Quartus flow.

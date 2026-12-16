@@ -51,7 +51,7 @@ if {$_tool eq "tclsh"} {
 ## Load the project
 ################################################################################
 if {$project_name ne ""} {
-  set hog_project [Projects::GetInfo $project_name [Repo::Get repo_path]]
+  set hog_project [Projects::CreateHogProject $project_name [Repo::Get repo_path]]
   if {[file exists [tdict getval $hog_project conf_path]]} {
     Projects::LoadListFiles hog_project
   }

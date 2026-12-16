@@ -199,6 +199,7 @@ namespace eval Tools::Vivado {
     ConfigureImplementation
     ConfigureSimulation
     ManageIPs
+    Generics::Apply create
   }
 
   ## @brief Configure Vivado project properties
@@ -825,4 +826,53 @@ namespace eval Tools::Vivado {
     }
   }
 
+  ## @brief Apply the Hog generics to the project, called by Generics::Apply
+  #
+  #  @param[in] generics dict generic name -> value, from Generics::Build
+  #  @param[in] mode     create at project creation, synth before synthesis
+  proc SetGenerics {generics mode} {
+    set project_name [CurrentProject::Get project_name]
+    set repo_path    [Repo::Get repo_path]
+    set prj_generics [Generics::GenericToSimulatorString [CurrentProject::Get config generics] "Vivado"]
+    set generic_string [string trim "$prj_generics [Generics::Join $generics]"]
+
+    WriteDefines
+
+    # The top file is only known at creation time
+    if {$mode eq "create"} {
+      set top_file [GetTopFile]
+      set top_name [GetTopModule]
+      if {[file exists $top_file]} {
+        set top_generics [Generics::GetFileGenerics $top_file $top_name]
+        Msg Debug "Found top level generics $top_generics in $top_file"
+        foreach generic_to_set [split $generic_string] {
+          set key [lindex [split $generic_to_set "="] 0]
+          if {![dict exists $top_generics $key]} {
+            Msg Warning "Generic $key is passed by Hog but is NOT present in $top_name."
+          }
+        }
+      }
+    }
+
+    set_property generic $generic_string [current_fileset]
+    Msg Info "Setting parameters/generics..."
+    Msg Debug "Detailed parameters/generics: $generic_string"
+
+    # shortcut: SetGenericsSimulation, WriteGenericsToBdIPs, GetTopFile and GetTopModule are still the
+    # legacy hog.tcl procs; move them into this tool once hog.tcl is no longer loaded inside Vivado.
+    if {$mode eq "create"} {
+      SetGenericsSimulation $repo_path $project_name [get_property target_simulator [current_project]]
+    }
+    WriteGenericsToBdIPs $mode $repo_path $project_name $generic_string
+  }
+
+  proc WriteDefines {} {
+    set prj_defines [CurrentProject::Get config verilog_defines]
+    if {[dict size $prj_defines] > 0} {
+      set define_string [Generics::GenericToSimulatorString $prj_defines "Vivado"]
+      set_property verilog_define $define_string [current_fileset]
+      Msg Info "Setting Verilog defines from the \[defines\] section of hog.conf..."
+      Msg Debug "Detailed defines: $define_string"
+    }
+  }
 }

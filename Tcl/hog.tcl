@@ -27,7 +27,8 @@ source "$hog_path/core/utils.tcl"
 source "$hog_path/core/conf.tcl"
 source "$hog_path/core/git.tcl"
 source "$hog_path/core/version.tcl"
-
+source "$hog_path/core/project.tcl"
+source "$hog_path/core/generics.tcl"
 
 #### GLOBAL CONSTANTS
 set CI_STAGES {"generate_project" "simulate_project"}
@@ -696,30 +697,7 @@ proc AddHogFiles {libraries properties filesets} {
 
 ## @brief Returns a dictionary for the allowed properties for each file type
 proc ALLOWED_PROPS {} {
-  return [dict create ".vhd" [list "93" "nosynth" "noimpl" "nosim" "1987" "1993" "2008" "2019"] \
-    ".vhdl" [list "93" "nosynth" "noimpl" "nosim" "1987" "1993" "2008" "2019"] \
-    ".bd" [list "nosim"] \
-    ".v" [list "SystemVerilog" "verilog_header" "nosynth" "noimpl" "nosim" "1995" "2001"] \
-    ".sv" [list "verilog" "verilog_header" "nosynth" "noimpl" "nosim" "2005" "2009"] \
-    ".svp" [list "verilog" "verilog_header" "nosynth" "noimpl" "nosim" "2005" "2009"] \
-    ".do" [list "nosim"] \
-    ".udo" [list "nosim"] \
-    ".xci" [list "nosynth" "noimpl" "nosim" "locked"] \
-    ".xdc" [list "nosynth" "noimpl" "scoped_to_ref" "scoped_to_cells"] \
-    ".tcl" [list "nosynth" "noimpl" "nosim" "scoped_to_ref" "scoped_to_cells" "source" "qsys" "noadd" \
-      "--block-symbol-file" "--clear-output-directory" "--example-design" \
-      "--export-qsys-script" "--family" "--greybox" "--ipxact" \
-      "--jvm-max-heap-size" "--parallel" "--part" "--search-path" \
-      "--simulation" "--synthesis" "--testbench" "--testbench-simulation" \
-      "--upgrade-ip-cores" "--upgrade-variation-file"] \
-    ".qsys" [list "nogenerate" "noadd" "--block-symbol-file" "--clear-output-directory" "--example-design" \
-      "--export-qsys-script" "--family" "--greybox" "--ipxact" "--jvm-max-heap-size" "--parallel" \
-      "--part" "--search-path" "--simulation" "--synthesis" "--testbench" "--testbench-simulation" \
-      "--upgrade-ip-cores" "--upgrade-variation-file"] \
-    ".sdc" [list "notiming" "nosynth" "noplace"] \
-    ".elf" [list "scoped_to_ref" "scoped_to_cells" "nosim" "noimpl"] \
-    ".pdc" [list "nosynth" "noplace"] \
-    ".lpf" [list "enable"]]
+  return [ListFile::ALLOWED_PROPS]
 }
 
 ## @brief # Returns the step name for the stage that produces the binary file
@@ -2218,21 +2196,7 @@ proc CopyChebyFiles {proj_dir path dst {cheby_version "0.0.0"} {cheby_sha "00000
 # @param[in] conf_file  the path to the hog.conf file
 #
 proc DescriptionFromConf {conf_file} {
-  set f [open $conf_file "r"]
-  set lines [split [read $f] "\n"]
-  close $f
-  set second_line [lindex $lines 1]
-
-
-  if {![regexp {\#+ *(.+)} $second_line - description]} {
-    set description ""
-  }
-
-  if {[regexp -all {test|Test|TEST} $description]} {
-    set description "test"
-  }
-
-  return $description
+  return [Conf::GetDescription $conf_file]
 }
 
 ## @brief Returns the value in a Tcl dictionary corresponding to the chosen key
@@ -2349,28 +2313,7 @@ proc ExecuteRet {args} {
 #  @param[in] the content of the simulation list file to extract the [files] section from
 #  @returns a list of files in the [files] section, or all lines if no [files] section is found
 proc ExtractFilesSection {file_data} {
-  set in_files_section 0
-  set result {}
-
-  foreach line $file_data {
-    if {[regexp {^ *\[ *files *\]} $line]} {
-      set in_files_section 1
-      continue
-    }
-    if {$in_files_section} {
-      if {[regexp {^ *\[.*\]} $line]} {
-        break
-      }
-      lappend result $line
-    }
-  }
-
-  # If [files] was not found, return all file_data
-  if {!$in_files_section} {
-    return $file_data
-  } else {
-    return $result
-  }
+  return [ListFile::ExtractFilesSection $file_data]
 }
 
 
@@ -2497,28 +2440,6 @@ proc FindRepoRoot {start_dir} {
   return [Git::FindRepoRoot $start_dir]
 }
 
-## @brief Set VHDL version to 2008 for *.vhd files
-#
-# @param[in] file_name the name of the HDL file
-#
-# @return "-hdl_version VHDL_2008" if the file is a *.vhd files else ""
-proc FindVhdlVersion {file_name} {
-  set extension [file extension $file_name]
-  switch $extension {
-    .vhd {
-      set vhdl_version "-hdl_version VHDL_2008"
-    }
-    .vhdl {
-      set vhdl_version "-hdl_version VHDL_2008"
-    }
-    default {
-      set vhdl_version ""
-    }
-  }
-
-  return $vhdl_version
-}
-
 ## @brief Format a generic to a 32 bit verilog style hex number, e.g.
 #  take in ea8394c and return 32'h0ea8394c
 #
@@ -2635,54 +2556,7 @@ proc GenerateQsysSystem {qsysFile commandOpts} {
 # @param[in] target:      software target(vivado, questa)
 #                         defines the output format of the string
 proc GenericToSimulatorString {prop_dict target} {
-  set prj_generics ""
-  dict for {theKey theValue} $prop_dict {
-    set theValue [string trim $theValue]
-    set valueHexFull ""
-    set valueNumBits ""
-    set valueHexFlag ""
-    set valueHex ""
-    set valueIntFull ""
-    set ValueInt ""
-    set valueStrFull ""
-    set ValueStr ""
-    regexp {([0-9]*)('h)([0-9a-fA-F]*)} $theValue valueHexFull valueNumBits valueHexFlag valueHex
-    regexp {^([0-9]*)$} $theValue valueIntFull ValueInt
-    regexp {(?!^\d+$)^.+$} $theValue valueStrFull ValueStr
-    if {[string tolower $target] == "vivado" || [string tolower $target] == "xsim"} {
-      if {[string tolower $theValue] == "true" || [string tolower $theValue] == "false"} {
-        set prj_generics "$prj_generics $theKey=[string tolower $theValue]"
-      } elseif {$valueNumBits != "" && $valueHexFlag != "" && $valueHex != ""} {
-        set prj_generics "$prj_generics $theKey=$valueHexFull"
-      } elseif {$valueIntFull != "" && $ValueInt != ""} {
-        set prj_generics "$prj_generics $theKey=$ValueInt"
-      } elseif {$valueStrFull != "" && $ValueStr != ""} {
-        set prj_generics "$prj_generics $theKey=\"$ValueStr\""
-      } else {
-        set prj_generics "$prj_generics $theKey=\"$theValue\""
-      }
-    } elseif {[lsearch -exact [GetSimulators] [string tolower $target]] >= 0} {
-      if {$valueNumBits != "" && $valueHexFlag != "" && $valueHex != ""} {
-        set numBits 0
-        scan $valueNumBits %d numBits
-        set numHex 0
-        scan $valueHex %x numHex
-        binary scan [binary format "I" $numHex] "B*" binval
-        set numBits [expr {$numBits - 1}]
-        set numBin [string range $binval end-$numBits end]
-        set prj_generics "$prj_generics $theKey=\"$numBin\""
-      } elseif {$valueIntFull != "" && $ValueInt != ""} {
-        set prj_generics "$prj_generics $theKey=$ValueInt"
-      } elseif {$valueStrFull != "" && $ValueStr != ""} {
-        set prj_generics "$prj_generics {$theKey=\"$ValueStr\"}"
-      } else {
-        set prj_generics "$prj_generics {$theKey=\"$theValue\"}"
-      }
-    } else {
-      Msg Warning "Target : $target not implemented"
-    }
-  }
-  return $prj_generics
+  return [Generics::GenericToSimulatorString $prop_dict $target]
 }
 
 ## Get the configuration files to create a Hog project
@@ -2693,22 +2567,7 @@ proc GenericToSimulatorString {prop_dict target} {
 #              pre-rtl.tcl and post-rtl.tcl,
 #              followed by path patterns for all project pre/post hooks
 proc GetConfFiles {proj_dir} {
-  Msg Debug "GetConfFiles called with proj_dir=$proj_dir"
-  if {![file isdirectory $proj_dir]} {
-    Msg Error "$proj_dir is supposed to be the top project directory"
-    return -1
-  }
-  set conf_file [file normalize $proj_dir/hog.conf]
-  set sim_file [file normalize $proj_dir/sim.conf]
-  set pre_tcl [file normalize $proj_dir/pre-creation.tcl]
-  set post_tcl [file normalize $proj_dir/post-creation.tcl]
-  set pre_rtl [file normalize $proj_dir/pre-rtl.tcl]
-  set post_rtl [file normalize $proj_dir/post-rtl.tcl]
-
-  # Include all project hooks in version tracking, including deleted hooks.
-  return [list $conf_file $sim_file $pre_tcl $post_tcl $pre_rtl $post_rtl \
-              [file normalize $proj_dir/pre-*.tcl] \
-              [file normalize $proj_dir/post-*.tcl]]
+  return [Conf::GetConfFiles $proj_dir]
 }
 
 
@@ -2954,22 +2813,12 @@ proc GetFile {file fileset} {
 # @param[in] filename The file from which to extract the generics
 # @param[in] entity   The entity in the file from which to extract the generics (default "")
 proc GetFileGenerics {filename {entity ""}} {
-  set file_type [FindFileType $filename]
-  if {[string equal $file_type "VERILOG_FILE"] || [string equal $file_type "SYSTEMVERILOG_FILE"]} {
-    return [GetVerilogGenerics $filename]
-  } elseif {[string equal $file_type "VHDL_FILE"]} {
-    return [GetVhdlGenerics $filename $entity]
-  } else {
-    Msg CriticalWarning "Could not determine extension of top level file."
-  }
+  return [Generics::GetFileGenerics $filename $entity]
 }
 
 ## @brief Returns the list of Hog-managed generic base names (without prefix)
 proc HogGenericBaseNames {} {
-  return [list \
-    GLOBAL_DATE GLOBAL_TIME GLOBAL_VER GLOBAL_SHA \
-    TOP_SHA TOP_VER HOG_SHA HOG_VER \
-    CON_VER CON_SHA XML_VER XML_SHA FLAVOUR]
+  return [Generics::HogGenericBaseNames]
 }
 
 ## @brief Extracts and validates the Hog generic prefix from an already-parsed
@@ -2978,14 +2827,7 @@ proc HogGenericBaseNames {} {
 # @param[in] properties  The dictionary returned by ReadConf
 # @return                Prefix string, or empty if not set/invalid
 proc GetHogGenericPrefixFromDict {properties} {
-  set prefix [string trim [DictGet [DictGet $properties hog] HOG_GENERIC_PREFIX ""]]
-
-  if {$prefix ne "" && ![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $prefix]} {
-    Msg Warning "HOG_GENERIC_PREFIX '$prefix' contains invalid characters. Ignoring prefix."
-    return ""
-  }
-
-  return $prefix
+  return [Generics::GetHogGenericPrefixFromDict $properties]
 }
 
 ## @brief Returns the optional Hog generic prefix from hog.conf
@@ -2994,18 +2836,7 @@ proc GetHogGenericPrefixFromDict {properties} {
 # @param[in] repo_path  Optional repository root path (default: current directory)
 # @return               Prefix string, or empty if not set
 proc GetHogGenericPrefix {proj_dir {repo_path ""}} {
-  if {$repo_path ne ""} {
-    set conf_file [file normalize "$repo_path/Top/$proj_dir/hog.conf"]
-  } else {
-    set conf_file [file normalize "Top/$proj_dir/hog.conf"]
-  }
-
-  if {![file exists $conf_file]} {
-    return ""
-  }
-
-  set properties [ReadConf $conf_file]
-  return [GetHogGenericPrefixFromDict $properties]
+  return [Conf::GetHogGenericPrefix $proj_dir $repo_path]
 }
 
 ## @brief Applies the Hog generic prefix to a base generic name
@@ -3014,10 +2845,7 @@ proc GetHogGenericPrefix {proj_dir {repo_path ""}} {
 # @param[in] prefix     Prefix from hog.conf
 # @return               Prefixed generic name
 proc HogGenericName {base_name {prefix ""}} {
-  if {$prefix eq ""} {
-    return $base_name
-  }
-  return "${prefix}${base_name}"
+  return [Generics::HogGenericName $base_name $prefix]
 }
 
 ## @brief Checks if a generic is managed by Hog (optionally with prefix)
@@ -3025,26 +2853,8 @@ proc HogGenericName {base_name {prefix ""}} {
 # @param[in] name    Generic name as set in the project
 # @param[in] prefix  Optional Hog generic prefix from hog.conf
 # @return            1 if Hog-managed, 0 otherwise
-proc IsHogManagedGeneric {name {prefix ""}} {
-  set upper_name [string toupper $name]
-  set base_name $upper_name
-
-  if {$prefix ne ""} {
-    set prefix_upper [string toupper $prefix]
-    if {[string match "${prefix_upper}*" $upper_name]} {
-      set base_name [string range $upper_name [string length $prefix_upper] end]
-    }
-  }
-
-  if {$base_name in [HogGenericBaseNames]} {
-    return 1
-  }
-
-  if {[regexp {_VER$|_SHA$} $base_name]} {
-    return 1
-  }
-
-  return 0
+proc IsHogManagedGeneric {generic {prefix ""}} {
+  return [Generics::IsHogManaged $generic $prefix]
 }
 
 ## @brief Gets custom generics from hog
@@ -3053,21 +2863,7 @@ proc IsHogManagedGeneric {name {prefix ""}} {
 # @return dict with generics
 #
 proc GetGenericsFromConf {proj_dir} {
-  set generics_dict [dict create]
-  set top_dir "Top/$proj_dir"
-  set conf_file "$top_dir/hog.conf"
-  set conf_index 0
-  Msg Debug "GetGenericsFromConf called with proj_dir=$proj_dir, top_dir=$top_dir"
-
-  if {[file exists $conf_file]} {
-    set properties [ReadConf [lindex [GetConfFiles $top_dir] $conf_index]]
-    if {[dict exists $properties generics]} {
-      set generics_dict [dict get $properties generics]
-    }
-  } else {
-    Msg Warning "File $conf_file not found."
-  }
-  return $generics_dict
+  return [Conf::GetGenerics $proj_dir]
 }
 
 ## @brief Gets custom Verilog `define macros from hog.conf
@@ -3076,21 +2872,7 @@ proc GetGenericsFromConf {proj_dir} {
 # @return dict with defines
 #
 proc GetDefinesFromConf {proj_dir} {
-  set defines_dict [dict create]
-  set top_dir "Top/$proj_dir"
-  set conf_file "$top_dir/hog.conf"
-  set conf_index 0
-  Msg Debug "GetDefinesFromConf called with proj_dir=$proj_dir, top_dir=$top_dir"
-
-  if {[file exists $conf_file]} {
-    set properties [ReadConf [lindex [GetConfFiles $top_dir] $conf_index]]
-    if {[dict exists $properties defines]} {
-      set defines_dict [dict get $properties defines]
-    }
-  } else {
-    Msg Warning "File $conf_file not found."
-  }
-  return $defines_dict
+  return [Conf::GetVerilogDefines $proj_dir]
 }
 
 ## @brief Gets the simulation sets from the project
@@ -3188,19 +2970,7 @@ proc GetSimSets {project_name repo_path {simsets ""} {ghdl 0} {no_conf 0}} {
 # @return nested dict with all <simset>:generics
 #
 proc GetSimsetGenericsFromConf {proj_dir} {
-  set simsets_generics_dict [dict create]
-  set top_dir "Top/$proj_dir"
-  set conf_file "$top_dir/sim.conf"
-  set conf_index 1
-
-  if {[file exists $conf_file]} {
-    set properties [ReadConf [lindex [GetConfFiles $top_dir] $conf_index]]
-    # Filter the dictionary for keys ending with ":generics"
-    set simsets_generics_dict [dict filter $properties key *:generics]
-  } else {
-    Msg Warning "File $conf_file not found."
-  }
-  return $simsets_generics_dict
+  return [Conf::GetSimsetGenerics $proj_dir]
 }
 
 
@@ -3212,22 +2982,7 @@ proc GetSimsetGenericsFromConf {proj_dir} {
 #  @return       the group name without initial and final slashes
 #
 proc GetGroupName {proj_dir repo_dir} {
-  if {[regexp {^(.*)/(Top|Projects)/+(.*?)/*$} $proj_dir dummy possible_repo_dir proj_or_top dir]} {
-    # The Top or Project folder is in the root of a the git repository
-    if {[file normalize $repo_dir] eq [file normalize $possible_repo_dir]} {
-      set group [file dir $dir]
-      if {$group == "."} {
-        set group ""
-      }
-    } else {
-      # The Top or Project folder is NOT in the root of a git repository
-      Msg Warning "Project directory $proj_dir seems to be in $possible_repo_dir which is not a the main Git repository $repo_dir."
-    }
-  } else {
-    Msg Warning "Could not parse project directory $proj_dir"
-    set group ""
-  }
-  return $group
+  return [Projects::GetGroupName $proj_dir $repo_dir]
 }
 
 ## Get custom Hog describe for the project under investigation
@@ -3255,120 +3010,7 @@ proc GetHogDescribe {proj_dir {repo_path .}} {
 # - properties has file names as keys and a list of properties as values
 # - filesets has the fileset name as keys and the correspondent list of libraries as values (significant only for simulations)
 proc GetHogFiles {args} {
-  if {[IsQuartus]} {
-    load_package report
-    if {[catch {package require cmdline} ERROR]} {
-      puts "$ERROR\n If you are running this script on tclsh, you can fix this by installing 'tcllib'"
-      return 0
-    }
-  }
-
-
-  set parameters {
-    {list_files.arg "" "The file wildcard, if not specified all Hog list files will be looked for."}
-    {sha_mode          "Forwarded to ReadListFile, see there for info."}
-    {ext_path.arg   "" "Path for the external libraries forwarded to ReadListFile."}
-    {print_log         "Forwarded to ReadListFile, see there for info."}
-  }
-  set usage "USAGE: GetHogFiles \[options\] <list path> <repository path>"
-  if {[catch {array set options [cmdline::getoptions args $parameters $usage]}] || [llength $args] != 2} {
-    Msg CriticalWarning [cmdline::usage $parameters $usage]
-    return
-  }
-  set list_path [lindex $args 0]
-  set repo_path [lindex $args 1]
-
-  set list_files $options(list_files)
-  set sha_mode $options(sha_mode)
-  set ext_path $options(ext_path)
-  set print_log $options(print_log)
-
-  if {$sha_mode == 1} {
-    set sha_mode_opt "-sha_mode"
-  } else {
-    set sha_mode_opt ""
-  }
-
-  if {$print_log == 1} {
-    set print_log_opt "-print_log"
-  } else {
-    set print_log_opt ""
-  }
-
-
-  if {$list_files == ""} {
-    set list_files {.src,.con,.sim,.ext}
-  }
-  set libraries [dict create]
-  set properties [dict create]
-  set list_files [glob -nocomplain -directory $list_path "*{$list_files}"]
-  set filesets [dict create]
-
-  foreach f $list_files {
-    set ext [file extension $f]
-    if {$ext == ".ext"} {
-      lassign [ReadListFile {*}"$sha_mode_opt $print_log_opt $f $ext_path"] l p fs
-    } else {
-      lassign [ReadListFile {*}"$sha_mode_opt $print_log_opt $f $repo_path"] l p fs
-    }
-    set libraries [MergeDict $l $libraries]
-    set properties [MergeDict $p $properties]
-    Msg Debug "list file $f, filesets: $fs"
-    set filesets [MergeDict $fs $filesets]
-    Msg Debug "Merged filesets $filesets"
-  }
-
-  # Auto-discover HLS components from the project's hog.conf (no .src needed).
-  # The list_path argument is conventionally <proj_dir>/list/, so hog.conf sits
-  # one level up. For each [hls:<comp>] section with HLS_CONFIG=<path>, add the
-  # cfg + everything it references to a synthesized "<comp>" library, and -- if
-  # print_log is on -- show the file tree exactly like a .src would
-  set proj_conf [file normalize [file join [file dirname $list_path] hog.conf]]
-  if {[file exists $proj_conf]} {
-    set hls_configs [GetHlsConfigsFromProjConf $proj_conf $repo_path]
-    set already_tracked [dict create]
-    dict for {libname libfiles} $libraries {
-      foreach lf $libfiles {dict set already_tracked [file normalize $lf] 1}
-    }
-    dict for {comp_name cfg_abs} $hls_configs {
-      if {[dict exists $already_tracked $cfg_abs]} {
-        Msg Debug "HLS component '$comp_name': cfg $cfg_abs already tracked via a .src, skipping conf-based GetHogFiles discovery."
-        continue
-      }
-      set lib_name "${comp_name}.src"
-      dict lappend libraries $lib_name $cfg_abs
-      dict set already_tracked $cfg_abs 1
-      set hls_extras [ExpandHlsConfigFiles $cfg_abs]
-      Msg Info "HLS component '$comp_name' (from hog.conf): tracking [expr {1 + [llength $hls_extras]}] file(s) via $cfg_abs"
-      if {$print_log == 1} {
-        Msg Status "\nhog.conf \[hls:$comp_name\] (auto-discovered)"
-        set rel_cfg [Relative $repo_path $cfg_abs 1]
-        if {$rel_cfg eq ""} {set rel_cfg $cfg_abs}
-        if {[llength $hls_extras] == 0} {
-          Msg Status "└── $rel_cfg"
-        } else {
-          Msg Status "├── $rel_cfg"
-          Msg Status "    Inside [file tail $cfg_abs] (HLS auto-expand):"
-        }
-      }
-      set n_extras [llength $hls_extras]
-      set i 0
-      foreach hls_extra $hls_extras {
-        incr i
-        if {[dict exists $already_tracked $hls_extra]} {continue}
-        dict lappend libraries $lib_name $hls_extra
-        dict set already_tracked $hls_extra 1
-        if {$print_log == 1} {
-          if {$i == $n_extras} {set pad "└──"} else {set pad "├──"}
-          set rel_extra [Relative [file dirname $cfg_abs] $hls_extra 1]
-          if {$rel_extra eq ""} {set rel_extra $hls_extra}
-          Msg Status "      $pad $rel_extra"
-        }
-      }
-    }
-  }
-
-  return [list $libraries $properties $filesets]
+  return [ListFile::GetHogFiles {*}$args]
 }
 
 # @brief Get the IDE of a Hog project and returns the correct argument for the IDE cli command
@@ -3438,29 +3080,7 @@ proc GetIDECommand {proj_conf {custom_ver ""}} {
 #
 #  @param[in]    conf_file The hog.conf file
 proc GetIDEFromConf {conf_file} {
-  set f [open $conf_file "r"]
-  set line [gets $f]
-  close $f
-  if {[regexp -all {^\# *(\w*) *(vitis_(?:classic|unified))? *(\d+\.\d+(?:\.\d+)?(?:\.\d+)?)?(_.*)? *$} $line dummy ide vitisflag version patch]} {
-    if {[info exists vitisflag] && $vitisflag != ""} {
-      set ide "${ide}_${vitisflag}"
-    }
-
-    if {[info exists version] && $version != ""} {
-      set ver $version
-    } else {
-      set ver 0.0.0
-    }
-    # what shall we do with $patch? ignored for the time being
-    set ret [list $ide $ver]
-  } else {
-    Msg CriticalWarning "The first line of hog.conf should be \#<IDE name> <version>, \
-    where <IDE name>. is quartus, vivado, planahead, libero, diamond or ghdl, \
-    and <version> the tool version, e.g. \#vivado 2020.2. Will assume vivado."
-    set ret [list "vivado" "0.0.0"]
-  }
-
-  return $ret
+  return [Conf::GetIDE $conf_file]
 }
 
 # @brief Returns the name of the running IDE
@@ -3520,33 +3140,7 @@ proc GetIDEVersion {} {
 #
 # @param[in] link_file The soft link file
 proc GetLinkedFile {link_file} {
-  if {[file type $link_file] eq "link"} {
-    if {[OS] == "windows"} {
-      #on windows we need to use readlink because Tcl is broken
-      lassign [ExecuteRet realpath $link_file] ret msg
-      lassign [ExecuteRet cygpath -m $msg] ret2 msg2
-      if {$ret == 0 && $ret2 == 0} {
-        set real_file $msg2
-        Msg Debug "Found link file $link_file on Windows, the linked file is: $real_file"
-      } else {
-        Msg CriticalWarning "[file normalize $link_file] is a soft link. \
-        Soft link are not supported on Windows and readlink.exe or cygpath.exe did not work: readlink=$ret: $msg, cygpath=$ret2: $msg2."
-        set real_file $link_file
-      }
-    } else {
-      #on linux Tcl just works
-      set linked_file [file link $link_file]
-      set real_file [file normalize [file dirname $link_file]/$linked_file]
-    }
-
-    if {![file exists $real_file]} {
-      Msg Warning "$link_file is a broken link, because the linked file: $real_file does not exist."
-    }
-  } else {
-    Msg Warning "$link file is not a soft link"
-    set real_file $link_file
-  }
-  return $real_file
+  return [Utils::GetLinkedFile $link_file]
 }
 
 ## @brief Gets MAX number of Threads property from property.conf file in Top/$proj_name directory.
@@ -3953,19 +3547,7 @@ proc GetProjectFiles {{project_file ""}} {
 #
 #  @param[in]    proj_name The project name
 proc GetProjectFlavour {proj_name} {
-  # Calculating flavour if any
-  set flavour [string map {. ""} [file extension $proj_name]]
-  if {$flavour != ""} {
-    if {[string is integer $flavour]} {
-      Msg Info "Project $proj_name has flavour = $flavour, the generic variable FLAVOUR will be set to $flavour"
-    } else {
-      Msg Warning "Project name has a unexpected non numeric extension, flavour will be set to -1"
-      set flavour -1
-    }
-  } else {
-    set flavour -1
-  }
-  return $flavour
+  return [Projects::GetProjectFlavour $proj_name]
 }
 
 ## Get the project version
@@ -4077,121 +3659,14 @@ proc Git {command {files ""}} {
 # @param[in] filename The name of the hdl file
 
 proc GetModuleName {filename} {
-  # Check if the file exists
-  if {![file exists $filename]} {
-    Msg CriticalWarning "Error: File $filename does not exist."
-    return ""
-  }
-
-  # Open the file for reading
-  set fileId [open $filename r]
-
-  # Read the content of the file
-  set file_content [read $fileId]
-
-  # Close the file
-  close $fileId
-
-
-  if {[file extension $filename] == ".vhd" || [file extension $filename] == ".vhdl"} {
-    # Convert the file content to lowercase for case-insensitive matching
-    set file_content [string tolower $file_content]
-    # Regular expression to match the entity name after the 'entity' keyword
-    set pattern {(?m)^\s*entity\s+(\S+)\s+is}
-  } elseif {[file extension $filename] == ".v" || [file extension $filename] == ".sv"} {
-    # Regular expression to match the module name after the 'module' keyword
-    set pattern {\n\s*module\s*(\w+)(\s*|\(|\n)}
-  } else {
-    Msg Debug "File is neither VHDL nor Verilog... Returning empty string..."
-    return "'"
-  }
-
-  # Search for the module name using the regular expression
-  if {[regexp $pattern $file_content match module_name]} {
-    return $module_name
-  } else {
-    Msg Debug "No module was found in $filename. Returning an empty string..."
-    return ""
-  }
+  return [Utils::GetHDLModuleName $filename]
 }
 
 ## Get a dictionary of verilog generics with their types for a given file
 #
 #  @param[in] file File to read Generics from
 proc GetVerilogGenerics {file} {
-  set fp [open $file r]
-  set data [read $fp]
-  close $fp
-  set lines []
-
-  # read in the verilog file and remove comments
-  foreach line [split $data "\n"] {
-    regsub "^\\s*\/\/.*" $line "" line
-    regsub "(.*)\/\/.*" $line {\1} line
-    if {![string equal $line ""]} {
-      append lines $line " "
-    }
-  }
-
-  # remove block comments also /* */
-  regsub -all {/\*.*\*/} $lines "" lines
-
-  # create a list of characters to split for tokenizing
-  set punctuation [list]
-  foreach char [list "(" ")" ";" "," " " "!" "<=" ":=" "=" "\[" "\]"] {
-    lappend punctuation $char "\000$char\000"
-  }
-
-  # split the file into tokens
-  set tokens [split [string map $punctuation $lines] \000]
-
-  set parameters [dict create]
-
-  set PARAM_NAME 1
-  set PARAM_VALUE 2
-  set LEXING 3
-  set PARAM_WIDTH 4
-  set state $LEXING
-
-  # loop over the generic lines
-  foreach token $tokens {
-    set token [string trim $token]
-    if {![string equal "" $token]} {
-      if {[string equal [string tolower $token] "parameter"]} {
-        set state $PARAM_NAME
-      } elseif {[string equal $token ")"] || [string equal $token ";"]} {
-        set state $LEXING
-      } elseif {$state == $PARAM_WIDTH} {
-        if {[string equal $token "\]"]} {
-          set state $PARAM_NAME
-        }
-      } elseif {$state == $PARAM_VALUE} {
-        if {[string equal $token ","]} {
-          set state $PARAM_NAME
-        } elseif {[string equal $token ";"]} {
-          set state $LEXING
-        } else {
-
-        }
-      } elseif {$state == $PARAM_NAME} {
-        if {[string equal $token "="]} {
-          set state $PARAM_VALUE
-        } elseif {[string equal $token "\["]} {
-          set state $PARAM_WIDTH
-        } elseif {[string equal $token ","]} {
-          set state $PARAM_NAME
-        } elseif {[string equal $token ";"]} {
-          set state $LEXING
-        } elseif {[string equal $token ")"]} {
-          set state $LEXING
-        } else {
-          dict set parameters $token "integer"
-        }
-      }
-    }
-  }
-
-  return $parameters
+  return [Generics::GetVerilogParameters $file]
 }
 
 ## Get a dictionary of VHDL generics with their types for a given file
@@ -4199,44 +3674,7 @@ proc GetVerilogGenerics {file} {
 #  @param[in] file File to read Generics from
 #  @param[in] entity The entity from which extracting the generics
 proc GetVhdlGenerics {file {entity ""}} {
-  set fp [open $file r]
-  set data [read $fp]
-  close $fp
-  set lines []
-
-  # read in the vhdl file and remove comments
-  foreach line [split $data "\n"] {
-    regsub "^\\s*--.*" $line "" line
-    regsub "(.*)--.*" $line {\1} line
-    if {![string equal $line ""]} {
-      append lines $line " "
-    }
-  }
-
-  # extract the generic block
-  set generic_block ""
-  set generics [dict create]
-
-  if {1 == [string equal $entity ""]} {
-    regexp {(?i).*entity\s+([^\s]+)\s+is} $lines _ entity
-  }
-
-  set generics_regexp "(?i).*entity\\s+$entity\\s+is\\s+generic\\s*\\((.*)\\)\\s*;\\s*port.*end.*$entity"
-
-  if {[regexp $generics_regexp $lines _ generic_block]} {
-    # loop over the generic lines
-    foreach line [split $generic_block ";"] {
-      # split the line into the generic + the type
-      regexp {(.*):\s*([A-Za-z0-9_]+).*} $line _ generic type
-
-      # one line can have multiple generics of the same type, so loop over them
-      set splits [split $generic ","]
-      foreach split $splits {
-        dict set generics [string trim $split] [string trim $type]
-      }
-    }
-  }
-  return $generics
+  return [Generics::GetVhdlGenerics $file $entity]
 }
 
 ## @brief Runs a GHDL command and returns its output and exit state
@@ -4968,19 +4406,6 @@ proc IsSynplify {} {
 ## @brief Returns true, if we are in tclsh
 proc IsTclsh {} {
   return [expr {![IsQuartus] && ![IsXilinx] && ![IsVitisClassic] && ![IsVitisUnified] && ![IsLibero] && ![IsSynplify] && ![IsDiamond]}]
-}
-
-# @brief Find out if the given file is a Verilog or SystemVerilog file
-#
-# @param[in] file  The file to check
-# @param[out] 1 if it's Verilog/SystemVerilog 0 if it's not
-#
-proc IsVerilog {file} {
-  if {[file extension $file] == ".v" || [file extension $file] == ".sv"} {
-    return 1
-  } else {
-    return 0
-  }
 }
 
 ## @brief Find out if the given Xilinx part is a Versal chip
@@ -7008,32 +6433,7 @@ proc ProjectExists {project {repo_path .}} {
 #  @return       The dictionary
 #
 proc ReadConf {file_name} {
-  if {[catch {package require inifile 0.2.3} ERROR]} {
-    Msg Error "Could not find inifile package version 0.2.3 or higher.\n
-    To use ghdl, libero or diamond with Hog, you need to install the tcllib package\n
-    You can install it with 'sudo apt install tcllib' on Debian/Ubuntu or 'sudo dnf install tcllib' on Fedora/RedHat/CentOs."
-  }
-
-
-  ::ini::commentchar "#"
-  set f [::ini::open $file_name]
-  set properties [dict create]
-  foreach sec [::ini::sections $f] {
-    set new_sec $sec
-    if {$new_sec == "files"} {
-      continue
-    }
-    set key_pairs [::ini::get $f $sec]
-    #manipulate strings here:
-    regsub -all {\{\"} $key_pairs "\{" key_pairs
-    regsub -all {\"\}} $key_pairs "\}" key_pairs
-
-    dict set properties $new_sec [dict create {*}$key_pairs]
-  }
-
-  ::ini::close $f
-
-  return $properties
+  return [Conf::Read $file_name]
 }
 
 ## @brief Function used to read the list of files generated at creation time by tcl scripts in Project/proj/.hog/extra.files
@@ -7068,49 +6468,7 @@ proc ReadExtraFileList {extra_file_name} {
 # @return    A de-duplicated list of normalized absolute file paths.
 #
 proc ExpandHlsConfigFiles {cfg_file} {
-  set out [list]
-  if {![file exists $cfg_file] || ![file isfile $cfg_file]} {
-    return $out
-  }
-  set cfg_dir [file normalize [file dirname $cfg_file]]
-
-  if {[catch {set fp [open $cfg_file r]} err]} {
-    Msg Warning "ExpandHlsConfigFiles: cannot open $cfg_file: $err"
-    return $out
-  }
-  set lines [split [read $fp] "\n"]
-  close $fp
-
-  foreach line $lines {
-    if {[regexp {^[\t\s]*$} $line]} {continue}
-    if {[regexp {^[\t\s]*\#} $line]} {continue}
-    if {[regexp {^\s*\[.*\]\s*$} $line]} {continue}
-    if {![regexp {^\s*[^=\s]+\s*=\s*(.+?)\s*$} $line -> value]} {continue}
-
-    foreach tok [regexp -all -inline {\S+} $value] {
-      if {[file pathtype $tok] eq "absolute"} {
-        set candidate [file normalize $tok]
-      } else {
-        set candidate [file normalize [file join $cfg_dir $tok]]
-      }
-      if {[file isfile $candidate]} {
-        lappend out $candidate
-      } elseif {[file isdirectory $candidate]} {
-        set stack [list $candidate]
-        while {[llength $stack] > 0} {
-          set d [lindex $stack 0]
-          set stack [lrange $stack 1 end]
-          foreach f [glob -nocomplain -directory $d -types f *] {
-            lappend out [file normalize $f]
-          }
-          foreach sub [glob -nocomplain -directory $d -types d *] {
-            lappend stack $sub
-          }
-        }
-      }
-    }
-  }
-  return [lsort -unique $out]
+  return [ListFile::ExpandHlsConfigFiles $cfg_file]
 }
 
 
@@ -7121,31 +6479,7 @@ proc ExpandHlsConfigFiles {cfg_file} {
 # @param[in] repo_path  Repository root (paths in HLS_CONFIG are relative to it)
 # @return    A dict { component_name -> absolute_cfg_path }. Empty if no HLS
 proc GetHlsConfigsFromProjConf {conf_file repo_path} {
-  set out [dict create]
-  if {![file exists $conf_file]} {return $out}
-  if {[catch {set properties [ReadConf $conf_file]} err]} {
-    Msg Debug "GetHlsConfigsFromProjConf: cannot parse $conf_file: $err"
-    return $out
-  }
-  set hls_components [dict filter $properties key {hls:*}]
-  dict for {hls_key hls_props} $hls_components {
-    if {![regexp {^hls:(.+)$} $hls_key -> component_name]} {continue}
-    set component_name [string trim $component_name]
-    set cfg_rel ""
-    if {[dict exists $hls_props hls_config]} {
-      set cfg_rel [dict get $hls_props hls_config]
-    } elseif {[dict exists $hls_props HLS_CONFIG]} {
-      set cfg_rel [dict get $hls_props HLS_CONFIG]
-    }
-    if {$cfg_rel eq ""} {continue}
-    set cfg_abs [file normalize "$repo_path/$cfg_rel"]
-    if {![file exists $cfg_abs]} {
-      Msg CriticalWarning "HLS component '$component_name': HLS_CONFIG=$cfg_rel does not exist on disk."
-      continue
-    }
-    dict set out $component_name $cfg_abs
-  }
-  return $out
+  return [ListFile::GetHlsConfigsFromProjConf $conf_file $repo_path]
 }
 
 
@@ -7166,283 +6500,7 @@ proc GetHlsConfigsFromProjConf {conf_file repo_path} {
 #                   "properties" has as file names as keys and a list of properties as values
 #                   "filesets" has the fileset' names as keys and the list of associated libraries as values.
 proc ReadListFile {args} {
-  if {[IsQuartus]} {
-    load_package report
-    if {[catch {package require cmdline} ERROR]} {
-      puts "$ERROR\n If you are running this script on tclsh, you can fix this by installing 'tcllib'"
-      return 1
-    }
-  }
-  # tclint-disable line-length
-  set parameters {
-    {lib.arg     "" "The name of the library files will be added to, if not given will be extracted from the file name."}
-    {fileset.arg "" "The name of the library, from the main list file"}
-    {sha_mode       "If set, the list files will be added as well and the IPs will be added to the file rather than to the special IP library. The SHA mode should be used when you use the lists to calculate the git SHA, rather than to add the files to the project."}
-    {print_log      "If set, will use PrintFileTree for the VIEW directive"}
-    {indent.arg  "" "Used to indent files with the VIEW directive"}
-  }
-  # tclint-enable line-length
-  set usage "USAGE: ReadListFile \[options\] <list file> <path>"
-  if {[catch {array set options [cmdline::getoptions args $parameters $usage]}] || [llength $args] != 2} {
-    Msg CriticalWarning "[cmdline::usage $parameters $usage]"
-    return
-  }
-
-
-  set list_file [lindex $args 0]
-  set path [lindex $args 1]
-  set sha_mode $options(sha_mode)
-  set lib $options(lib)
-  set fileset $options(fileset)
-  set print_log $options(print_log)
-  set indent $options(indent)
-
-  if {$sha_mode == 1} {
-    set sha_mode_opt "-sha_mode"
-  } else {
-    set sha_mode_opt ""
-  }
-
-  if {$print_log == 1} {
-    set print_log_opt "-print_log"
-  } else {
-    set print_log_opt ""
-  }
-
-  # if no library is given, work it out from the file name
-  if {$lib eq ""} {
-    set lib [file rootname [file tail $list_file]]
-  }
-  set fp [open $list_file r]
-  set file_data [read $fp]
-  close $fp
-  set list_file_ext [file extension $list_file]
-  switch $list_file_ext {
-    .sim {
-      if {$fileset eq ""} {
-        # If fileset is empty, use the library name for .sim file
-        set fileset "$lib"
-      }
-    }
-    .con {
-      set fileset "constrs_1"
-    }
-    default {
-      set fileset "sources_1"
-    }
-  }
-
-  set libraries [dict create]
-  set filesets [dict create]
-  set properties [dict create]
-  #  Process data file
-  set data [split $file_data "\n"]
-  set data [ExtractFilesSection $data]
-  set n [llength $data]
-  set last_printed ""
-  if {$print_log == 1} {
-    if {$indent eq ""} {
-      set list_file_rel [file tail $list_file]
-      Msg Status "\n$list_file_rel"
-    }
-    set last_printed [PrintFileTree $data $path "$indent"]
-  }
-  Msg Debug "$n lines read from $list_file."
-  set cnt 0
-
-  foreach line $data {
-    # Exclude empty lines and comments
-    if {![regexp {^[\t\s]*$} $line] & ![regexp {^[\t\s]*\#} $line]} {
-      set file_and_prop [regexp -all -inline {\S+} $line]
-      set srcfile [lindex $file_and_prop 0]
-      set srcfile "$path/$srcfile"
-
-      set srcfiles [glob -nocomplain $srcfile]
-
-      # glob the file list for wildcards
-      if {$srcfiles != $srcfile && ![string equal $srcfiles ""]} {
-        Msg Debug "Wildcard source expanded from $srcfile to $srcfiles"
-      } else {
-        if {![file exists $srcfile]} {
-          if {$print_log == 0} {
-            Msg CriticalWarning "File: $srcfile (from list file: $list_file) does not exist."
-          }
-          continue
-        }
-      }
-
-      foreach vhdlfile $srcfiles {
-        if {[file exists $vhdlfile]} {
-          set vhdlfile [file normalize $vhdlfile]
-          set extension [file extension $vhdlfile]
-          ### Set file properties
-          set prop [lrange $file_and_prop 1 end]
-
-          # The next lines should be inside the case for recursive list files, also we should check the allowed properties for the .src as well
-          set library [lindex [regexp -inline {\ylib\s*=\s*(.+?)\y.*} $prop] 1]
-          if {$library == ""} {
-            set library $lib
-          }
-
-          if {$extension == $list_file_ext} {
-            # Deal with recursive list files
-            # In the next regex we use \S+ instead of .+? because we want to include forward slashes
-            set ref_path [lindex [regexp -inline {\ypath\s*=\s*(\S+).*} $prop] 1]
-            if {$ref_path eq ""} {
-              set ref_path $path
-            } else {
-              set ref_path [file normalize $path/$ref_path]
-            }
-            Msg Debug "List file $vhdlfile found in list file, recursively opening it using path \"$ref_path\"..."
-            if {$print_log == 1} {
-              if {[file normalize $last_printed] ne [file normalize $vhdlfile]} {
-                Msg Status "$indent Inside [file tail $vhdlfile]:"
-                set last_printed ""
-              }
-            }
-            lassign [ReadListFile {*}"-indent \"   $indent\" -lib $library -fileset $fileset $sha_mode_opt $print_log_opt $vhdlfile $ref_path"] l p fs
-            set libraries [MergeDict $l $libraries]
-            set properties [MergeDict $p $properties]
-            set filesets [MergeDict $fs $filesets]
-          } elseif {[lsearch {.src .sim .con ReadExtraFileList} $extension] >= 0} {
-            # Not supported extensions
-            Msg Error "$vhdlfile cannot be included into $list_file, $extension files must be included into $extension files."
-          } else {
-            # Deal with single files
-            regsub -all " *= *" $prop "=" prop
-            # Fill property dictionary
-            foreach p $prop {
-              # No need to append the lib= property
-              if {[string first "lib=" $p] == -1} {
-                # Get property name up to the = (for QSYS properties at the moment)
-                set pos [string first "=" $p]
-                if {$pos == -1} {
-                  set prop_name $p
-                } else {
-                  set prop_name [string range $p 0 [expr {$pos - 1}]]
-                }
-                if {[IsInList $prop_name [DictGet [ALLOWED_PROPS] $extension]]
-                    || [string first "top" $p] == 0
-                    || $list_file_ext eq ".ipb"
-                    || $list_file_ext eq ".chb"} {
-                  if {$list_file_ext eq ".ipb"} {
-                    dict lappend properties $vhdlfile $path/$p
-                  } else {
-                    dict lappend properties $vhdlfile $p
-                  }
-                  Msg Debug "Adding property $p to $vhdlfile..."
-                } elseif {$list_file_ext != ".ipb" && $list_file_ext != ".chb"} {
-                  Msg Warning "Setting Property $p is not supported for file $vhdlfile or it is already its default. \
-                  The allowed properties for this file type are \[ [DictGet [ALLOWED_PROPS] $extension]\]"
-                }
-              }
-            }
-            if {[lsearch {.xci .ip .bd .xcix} $extension] >= 0} {
-              # Adding IP library
-              set lib_name "ips.src"
-            } elseif {[IsInList $extension {.vhd .vhdl}] || $list_file_ext == ".sim"} {
-              # VHDL files and simulation
-              if {![IsInList $extension {.vhd .vhdl}]} {
-                set lib_name "others.sim"
-              } else {
-                set lib_name "$library$list_file_ext"
-              }
-            } elseif {$list_file_ext == ".con"} {
-              set lib_name "sources.con"
-            } elseif {$list_file_ext == ".ipb"} {
-              set lib_name "xml.ipb"
-            } elseif {$list_file_ext == ".chb"} {
-              set lib_name "cheby.chb"
-            } elseif {[IsInList $list_file_ext {.src}] && [IsInList $extension {.c .cpp .h .hpp}]} {
-              # Adding Vitis library
-              set lib_name "$library$list_file_ext"
-            } elseif {[IsLibero] && $list_file_ext == ".src"} {
-              set lib_name "$library.src"
-            } else {
-              # Other files are stored in the OTHER dictionary from vivado (no library assignment)
-              set lib_name "others.src"
-            }
-
-            Msg Debug "Appending $vhdlfile to $lib_name list..."
-            dict lappend libraries $lib_name $vhdlfile
-            if {$sha_mode != 0 && [file type $vhdlfile] eq "link"} {
-              #if the file is a link, also add the linked file in sha mode
-              set real_file [GetLinkedFile $vhdlfile]
-              dict lappend libraries $lib_name $real_file
-              Msg Debug "File $vhdlfile is a soft link, also adding the real file: $real_file"
-            }
-
-            # Auto-expand HLS config files: when a .cfg is referenced from a .src
-            # we treat it as a Vitis HLS hls_config.cfg and add every existing
-            # file/dir it references (syn.file, tb.file, -I include dirs, ...)
-            # to the same library. This avoids forcing the user to duplicate the
-            # HLS file list in both hls_config.cfg and the .src.
-            if {$list_file_ext eq ".src" && $extension eq ".cfg"} {
-              set hls_extras [ExpandHlsConfigFiles $vhdlfile]
-              if {$print_log == 1 && [llength $hls_extras] > 0} {
-                Msg Status "$indent   Inside [file tail $vhdlfile] (HLS auto-expand):"
-              }
-              set n_extras [llength $hls_extras]
-              set i 0
-              foreach hls_extra $hls_extras {
-                incr i
-                if {$hls_extra eq $vhdlfile} {continue}
-                Msg Debug "HLS cfg expansion: adding $hls_extra (from $vhdlfile) to $lib_name"
-                if {$print_log == 1} {
-                  if {$i == $n_extras} {set pad "└──"} else {set pad "├──"}
-                  set rel [Relative [file dirname $vhdlfile] $hls_extra]
-                  Msg Status "$indent     $pad $rel"
-                }
-                dict lappend libraries $lib_name $hls_extra
-                if {$sha_mode != 0 && [file type $hls_extra] eq "link"} {
-                  set real_extra [GetLinkedFile $hls_extra]
-                  dict lappend libraries $lib_name $real_extra
-                  Msg Debug "HLS expanded file $hls_extra is a soft link, also adding $real_extra"
-                }
-              }
-            }
-
-
-            # Create the fileset (if not already) and append the library
-            if {[dict exists $filesets $fileset] == 0} {
-              # Fileset has not been defined yet, adding to dictionary...
-              Msg Debug "Adding $fileset to the fileset dictionary..."
-              Msg Debug "Adding library $lib_name to fileset $fileset..."
-              dict set filesets $fileset $lib_name
-            } else {
-              # Fileset already exist in dictionary, append library to list, if not already there
-              if {[IsInList $lib_name [DictGet $filesets $fileset]] == 0} {
-                Msg Debug "Adding library $lib_name to fileset $fileset..."
-                dict lappend filesets $fileset $lib_name
-              }
-            }
-          }
-          incr cnt
-        } else {
-          Msg CriticalWarning "File $vhdlfile not found."
-        }
-      }
-    }
-  }
-
-  if {$sha_mode != 0} {
-    #In SHA mode we also need to add the list file to the list
-    if {$list_file_ext eq ".ipb"} {
-      set sha_lib "xml.ipb"
-    } elseif {$list_file_ext eq ".chb"} {
-      set sha_lib "cheby.chb"
-    } else {
-      set sha_lib $lib$list_file_ext
-    }
-    dict lappend libraries $sha_lib [file normalize $list_file]
-    if {[file type $list_file] eq "link"} {
-      #if the file is a link, also add the linked file
-      set real_file [GetLinkedFile $list_file]
-      dict lappend libraries $lib$list_file_ext $real_file
-      Msg Debug "List file $list_file is a soft link, also adding the real file: $real_file"
-    }
-  }
-  return [list $libraries $properties $filesets]
+  return [ListFile::Read {*}$args]
 }
 
 ## @brief Returns the destination path relative to base
@@ -7598,34 +6656,7 @@ proc VITIS_PATH_PROPERTIES {} {
 #
 #
 proc WriteConf {file_name config {comment ""}} {
-  if {[catch {package require inifile 0.2.3} ERROR]} {
-    puts "$ERROR\n If you are running this script on tclsh, you can fix this by installing 'tcllib'"
-    return 1
-  }
-
-  ::ini::commentchar "#"
-  set f [::ini::open $file_name w]
-
-  foreach sec [dict keys $config] {
-    set section [dict get $config $sec]
-    dict for {p v} $section {
-      if {[string trim $v] == ""} {
-        Msg Warning "Property $p has empty value. Skipping..."
-        continue
-      }
-      ::ini::set $f $sec $p $v
-    }
-  }
-
-  #write comment before the first section (first line of file)
-  if {![string equal "$comment" ""]} {
-    ::ini::comment $f [lindex [::ini::sections $f] 0] "" $comment
-    set hog_header "Generated by Hog on [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]"
-    ::ini::comment $f [lindex [::ini::sections $f] 0] "" $hog_header
-  }
-  ::ini::commit $f
-
-  ::ini::close $f
+  return [Conf::Write $file_name $config $comment]
 }
 
 ## @brief Set custom Verilog `define macros from the [defines] section of hog.conf
@@ -7662,161 +6693,14 @@ proc WriteGenerics {
   user_ip_repos user_ip_vers user_ip_hashes flavour {xml_ver ""} {xml_hash ""}
   {cheby_ver ""} {cheby_hash ""}
 } {
-  Msg Info "Passing parameters/generics to project's top module..."
-  # Read the project hog.conf once and reuse it for both the generic prefix
-  # and the user-defined project generics
-  set conf_file [file normalize "$repo_path/Top/$design/hog.conf"]
-  set hog_properties [dict create]
-  if {[file exists $conf_file]} {
-    set hog_properties [ReadConf $conf_file]
-  } else {
-    Msg Warning "File $conf_file not found."
-  }
-  set hog_prefix [GetHogGenericPrefixFromDict $hog_properties]
-  if {$hog_prefix ne ""} {
-    Msg Info "Using Hog generic prefix '$hog_prefix'"
-  }
-  #####  Passing Hog generic to top file
-  # set global generic variables
-  set generic_string [concat \
-    "[HogGenericName GLOBAL_DATE $hog_prefix]=[FormatGeneric $date]" \
-    "[HogGenericName GLOBAL_TIME $hog_prefix]=[FormatGeneric $timee]" \
-    "[HogGenericName GLOBAL_VER $hog_prefix]=[FormatGeneric $version]" \
-    "[HogGenericName GLOBAL_SHA $hog_prefix]=[FormatGeneric $commit]" \
-    "[HogGenericName TOP_SHA $hog_prefix]=[FormatGeneric $top_hash]" \
-    "[HogGenericName TOP_VER $hog_prefix]=[FormatGeneric $top_ver]" \
-    "[HogGenericName HOG_SHA $hog_prefix]=[FormatGeneric $hog_hash]" \
-    "[HogGenericName HOG_VER $hog_prefix]=[FormatGeneric $hog_ver]" \
-    "[HogGenericName CON_VER $hog_prefix]=[FormatGeneric $cons_ver]" \
-    "[HogGenericName CON_SHA $hog_prefix]=[FormatGeneric $cons_hash]"]
-  # xml hash
-  if {$xml_hash != "" && $xml_ver != ""} {
-    lappend generic_string \
-      "[HogGenericName XML_VER $hog_prefix]=[FormatGeneric $xml_ver]" \
-      "[HogGenericName XML_SHA $hog_prefix]=[FormatGeneric $xml_hash]"
-  }
-  # cheby hash
-  if {$cheby_hash != "" && $cheby_ver != ""} {
-    lappend generic_string \
-      "[HogGenericName CHEBY_VER $hog_prefix]=[FormatGeneric $cheby_ver]" \
-      "[HogGenericName CHEBY_SHA $hog_prefix]=[FormatGeneric $cheby_hash]"
-  }
-  #set project specific lists
-  foreach l $libs v $vers h $hashes {
-    set ver "[HogGenericName "[string toupper $l]_VER" $hog_prefix]=[FormatGeneric $v]"
-    set hash "[HogGenericName "[string toupper $l]_SHA" $hog_prefix]=[FormatGeneric $h]"
-    # Replaces all occurrences of dots (.) and hyphens (-) in the generic name
-    # with underscores (_) to make it compatible with VHDL/Verilog syntax
-    # Uses regsub with -all flag to replace all matches of the regex pattern [\.-]
-    set ver [regsub -all {[\.-]} $ver {_}]
-    set hash [regsub -all {[\.-]} $hash {_}]
-    lappend generic_string "$ver" "$hash"
-  }
-
-  foreach e $ext_names h $ext_hashes {
-    set hash "[HogGenericName "[string toupper $e]_SHA" $hog_prefix]=[FormatGeneric $h]"
-    lappend generic_string "$hash"
-  }
-
-  foreach repo $user_ip_repos v $user_ip_vers h $user_ip_hashes {
-    set repo_name [file tail $repo]
-    set ver "[HogGenericName "[string toupper $repo_name]_VER" $hog_prefix]=[FormatGeneric $v]"
-    set hash "[HogGenericName "[string toupper $repo_name]_SHA" $hog_prefix]=[FormatGeneric $h]"
-    set ver [regsub -all {[\.-]} $ver {_}]
-    set hash [regsub -all {[\.-]} $hash {_}]
-    lappend generic_string "$ver" "$hash"
-  }
-
-  if {$flavour != -1} {
-    lappend generic_string "[HogGenericName FLAVOUR $hog_prefix]=$flavour"
-  }
-
-  # Dealing with project generics in Vivado
-  if {[IsVivado] || [IsVitisClassic] || [IsVitisUnified]} {
-    set prj_generics [GenericToSimulatorString [DictGet $hog_properties generics] "Vivado"]
-    set generic_string "$prj_generics $generic_string"
-  }
-
-  # Dealing with custom Verilog `define macros from the [defines] section of hog.conf
-  WriteDefines $design
-
-  # Extract the generics from the top level source file
-  if {[IsXilinx]} {
-    # Top File can be retrieved only at creation time or in ISE
-    if {$mode == "create" || [IsISE]} {
-      set top_file [GetTopFile]
-      set top_name [GetTopModule]
-      if {[file exists $top_file]} {
-        set generics [GetFileGenerics $top_file $top_name]
-
-        Msg Debug "Found top level generics $generics in $top_file"
-
-        set filtered_generic_string ""
-
-        foreach generic_to_set [split [string trim $generic_string]] {
-          set key [lindex [split $generic_to_set "="] 0]
-          if {[dict exists $generics $key]} {
-            Msg Debug "Hog generic $key found in $top_name"
-            lappend filtered_generic_string "$generic_to_set"
-          } else {
-            Msg Warning "Generic $key is passed by Hog but is NOT present in $top_name."
-          }
-        }
-
-        # only filter in ISE
-        if {[IsISE]} {
-          set generic_string $filtered_generic_string
-        }
-      }
-    }
-
-    set_property generic $generic_string [current_fileset]
-    Msg Info "Setting parameters/generics..."
-    Msg Debug "Detailed parameters/generics: $generic_string"
-
-
-    if {[IsVivado]} {
-      # Dealing with project generics in Simulators
-      set simulator [get_property target_simulator [current_project]]
-      if {$mode == "create"} {
-        SetGenericsSimulation $repo_path $design $simulator
-      }
-
-      WriteGenericsToBdIPs $mode $repo_path $design $generic_string
-    }
-  } elseif {[IsSynplify]} {
-    Msg Info "Setting Synplify parameters/generics one by one..."
-    foreach generic $generic_string {
-      Msg Debug "Setting Synplify generic: $generic"
-      set_option -hdl_param -set "$generic"
-    }
-  } elseif {[IsDiamond]} {
-    Msg Info "Setting Diamond parameters/generics one by one..."
-    prj_impl option -impl Implementation0 HDL_PARAM "$generic_string"
-  } elseif {[IsVitisClassic] || [IsVitisUnified]} {
-    if {[catch {set ws_apps [app list -dict]}]} {set ws_apps ""}
-
-    foreach app_name [dict keys $ws_apps] {
-      set defined_symbols [app config -name $app_name -get define-compiler-symbols]
-      foreach generic_to_set [split [string trim $generic_string]] {
-        set key [lindex [split $generic_to_set "="] 0]
-        set value [lindex [split $generic_to_set "="] 1]
-        if {[string match "32'h*" $value]} {
-          set value [string map {"32'h" "0x"} $value]
-        }
-
-        foreach symbol [split $defined_symbols ";"] {
-          if {[string match "$key=*" $symbol]} {
-            Msg Debug "Generic $key found in $app_name, removing it..."
-            app config -name $app_name -remove define-compiler-symbols "$symbol"
-          }
-        }
-
-        Msg Info "Setting Vitis parameters/generics for app $app_name: $key=$value"
-        app config -name $app_name define-compiler-symbols "$key=$value"
-      }
-    }
-  }
+  return [Generics::SetGenerics $mode $repo_path $design $date $timee \
+    $commit $version $top_hash $top_ver $hog_hash $hog_ver \
+    $cons_ver $cons_hash $libs $vers $hashes \
+    $ext_names $ext_hashes \
+    $user_ip_repos $user_ip_vers $user_ip_hashes \
+    $flavour \
+    $xml_ver $xml_hash \
+    $cheby_ver $cheby_hash]
 }
 
 ## @brief Applies generic values to IPs within block designs

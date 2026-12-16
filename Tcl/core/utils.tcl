@@ -122,6 +122,48 @@ namespace eval Utils {
     return $fileList
   }
 
+  # @brief Get the name of the module in a HDL file. If module is not found, it returns an empty string
+  #
+  # @param[in] filename The name of the hdl file
+  proc GetHDLModuleName {filename} {
+    # Check if the file exists
+    if {![file exists $filename]} {
+      Msg CriticalWarning "Error: File $filename does not exist."
+      return ""
+    }
+
+    # Open the file for reading
+    set fileId [open $filename r]
+
+    # Read the content of the file
+    set file_content [read $fileId]
+
+    # Close the file
+    close $fileId
+
+
+    if {[file extension $filename] == ".vhd" || [file extension $filename] == ".vhdl"} {
+      # Convert the file content to lowercase for case-insensitive matching
+      set file_content [string tolower $file_content]
+      # Regular expression to match the entity name after the 'entity' keyword
+      set pattern {(?m)^\s*entity\s+(\S+)\s+is}
+    } elseif {[file extension $filename] == ".v" || [file extension $filename] == ".sv"} {
+      # Regular expression to match the module name after the 'module' keyword
+      set pattern {\n\s*module\s*(\w+)(\s*|\(|\n)}
+    } else {
+      Msg Debug "File is neither VHDL nor Verilog... Returning empty string..."
+      return "'"
+    }
+
+    # Search for the module name using the regular expression
+    if {[regexp $pattern $file_content match module_name]} {
+      return $module_name
+    } else {
+      Msg Debug "No module was found in $filename. Returning an empty string..."
+      return ""
+    }
+  }
+
   # @brief Returns 1 if an element is a list, 0 otherwise
   #
   # @param[in] element The element to search
@@ -154,6 +196,8 @@ namespace eval Utils {
     }
     return 0
   }
+
+
 
   ## Check if a path is absolute or relative
   #
@@ -339,4 +383,39 @@ namespace eval Utils {
     close $f
   }
 
+  ## @brief Returns the real file linked by a soft link
+  #
+  # If the provided file is not a soft link, it will give a Warning and return an empty string.
+  # If the link is broken, will give a warning but still return the linked file
+  #
+  # @param[in] link_file The soft link file
+  proc GetLinkedFile {link_file} {
+    if {[file type $link_file] eq "link"} {
+      if {[System::OS] == "windows"} {
+        #on windows we need to use readlink because Tcl is broken
+        lassign [System::ExecuteRet realpath $link_file] ret msg
+        lassign [System::ExecuteRet cygpath -m $msg] ret2 msg2
+        if {$ret == 0 && $ret2 == 0} {
+          set real_file $msg2
+          Msg Debug "Found link file $link_file on Windows, the linked file is: $real_file"
+        } else {
+          Msg CriticalWarning "[file normalize $link_file] is a soft link. \
+          Soft link are not supported on Windows and readlink.exe or cygpath.exe did not work: readlink=$ret: $msg, cygpath=$ret2: $msg2."
+          set real_file $link_file
+        }
+      } else {
+        #on linux Tcl just works
+        set linked_file [file link $link_file]
+        set real_file [file normalize [file dirname $link_file]/$linked_file]
+      }
+
+      if {![file exists $real_file]} {
+        Msg Warning "$link_file is a broken link, because the linked file: $real_file does not exist."
+      }
+    } else {
+      Msg Warning "$link file is not a soft link"
+      set real_file $link_file
+    }
+    return $real_file
+  }
 }

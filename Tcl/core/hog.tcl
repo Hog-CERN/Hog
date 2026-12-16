@@ -50,22 +50,28 @@ namespace eval Hog {
 # Allows resourcing without wiping live state
 proc InitHog {} {
   if {$::Hog::_initialized} { return }
-  set ::Hog::_initialized 1
 
   set tcl_path  $::Hog::_tcl_path
   set repo_path [file normalize [file join $tcl_path .. ..]]
   set top_path  [file join $repo_path Top]
 
-  source [file join $tcl_path hog.tcl]
+  # source [file join $tcl_path hog.tcl]
+  source [file join $tcl_path core commands.tcl]
+  source [file join $tcl_path core conf.tcl]
   source [file join $tcl_path core datastore.tcl]
-  source [file join $tcl_path create_project.tcl]
+  source [file join $tcl_path core flow.tcl]
+  source [file join $tcl_path core generics.tcl]
+  source [file join $tcl_path core git.tcl]
+  # source [file join $tcl_path create_project.tcl]
   source [file join $tcl_path core listfile.tcl]
   source [file join $tcl_path core project.tcl]
-  source [file join $tcl_path core tobj.tcl]
-  source [file join $tcl_path core commands.tcl]
-  source [file join $tcl_path core tools.tcl]
-  source [file join $tcl_path core flow.tcl]
   source [file join $tcl_path core remote_storage.tcl]
+  source [file join $tcl_path core system.tcl]
+  source [file join $tcl_path core tobj.tcl]
+  source [file join $tcl_path core tools.tcl]
+  source [file join $tcl_path core utils.tcl]
+  source [file join $tcl_path core version.tcl]
+  source [file join $tcl_path utils Logger.tcl]
 
   if {[catch {package require cmdline} ERROR]} {
     Msg Debug "The cmdline Tcl package was not found, sourcing it from Hog..."
@@ -123,18 +129,6 @@ proc InitHog {} {
   Repo::Set pre_bit               [file normalize "${tcl_path}/integrated/pre-bitstream.tcl"]
   Repo::Set post_bit              [file normalize "${tcl_path}/integrated/post-bitstream.tcl"]
   Repo::Set quartus_post_module   [file normalize "${tcl_path}/integrated/quartus-post-module.tcl"]
-  Repo::Set config_path           [file normalize [file join $top_path repo.conf]]
-  Repo::Set config                [tdict create]
-  if {[file exists [Repo::Get config_path]]} {
-    set PROPERTIES [ReadConf [Repo::Get config_path]]
-    dict for {section content} $PROPERTIES {
-      Repo::Set config $section [tdict create]
-      dict for {key val} $content {
-        Msg Debug "Setting property $key to $val for section $section"
-        Repo::Set config $section $key $val
-      }
-    }
-  }
 
   Repo::Set projects_dir [file join $repo_path Projects]
   Repo::Set projects [Projects::GetAll $repo_path]
@@ -143,4 +137,6 @@ proc InitHog {} {
   ## Lint
   ################################################################################
   Commands::Lint
+
+  set ::Hog::_initialized 1
 }

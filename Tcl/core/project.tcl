@@ -34,6 +34,7 @@ namespace eval HogProjectObj {
       build_dir        [tstr [file normalize [file join $repo_path Projects $project_name]]] \
       top_name         [tstr $top_name] \
       synth_top_module [tstr "top_${top_name}"] \
+      tool             [tstr ""] \
       config           [tdict create] \
       list_files       [tlist create] \
       libraries        [tlist create] \
@@ -43,6 +44,40 @@ namespace eval HogProjectObj {
     ]
     if {[dict exists $args -config]}        { tdict set p config        [dict get $args -config] }
     if {[dict exists $args -user]}          { tdict set p user          [dict get $args -user] }
+    if {[file exists [tdict getval $p conf_path]]} {
+      tdict set p tool [string tolower [lindex [Conf::GetIDE [tdict getval $p conf_path]] 0]]
+      lassign [Conf::GetConfFiles $proj_dir] conf_file sim_file pre_file post_file pre_rtl_file post_rtl_file
+      tdict set p config sim_file [tstr $sim_file]
+      tdict set p config pre_creation_file [tstr $pre_file]
+      tdict set p config post_creation_file [tstr $post_file]
+      tdict set p config pre_rtl_file [tstr $pre_rtl_file]
+      tdict set p config post_rtl_file [tstr $post_rtl_file]
+      set description [Conf::GetDescription [tdict getval $p conf_path]]
+      tdict set p config description [tstr $description]
+    }
+
+    set flavour [Projects::GetProjectFlavour $project_name]
+    tdict set p config flavour [tstr $flavour]
+    set verilog_defines [Conf::GetVerilogDefines $project_name]
+    tdict set p config verilog_defines [tdict create {*}$verilog_defines]
+
+    if {[file exists [tdict getval $p conf_path]]} {
+      set PROPERTIES [Conf::Read [tdict getval $p conf_path]]
+      dict for {section content} $PROPERTIES {
+        dict for {key val} $content {
+          Msg Debug "Setting property $key to $val for section $section"
+          tdict set p config $section $key $val
+        }
+      }
+    }
+
+    set generics [Conf::GetGenerics $project_name]
+    tdict set p config generics [tdict create {*}$generics]
+    set simset_generics [tdict create]
+    dict for {simset gens} [Conf::GetSimsetGenerics $project_name] {
+      tdict set simset_generics $simset [tdict create {*}$gens]
+    }
+    tdict set p config simset_generics $simset_generics
     return $p
   }
 
@@ -52,18 +87,9 @@ namespace eval HogProjectObj {
 namespace eval Projects {
 
   # Load a project from disk — reads hog.conf and returns a HogProjectObj.
-  proc GetInfo {project_name {repo_path .}} {
-    set p         [HogProjectObj::New $project_name $repo_path]
-    set conf_path [tdict getval $p conf_path]
-    if {[file exists $conf_path]} {
-      set PROPERTIES [ReadConf $conf_path]
-      dict for {section content} $PROPERTIES {
-        dict for {key val} $content {
-          Msg Debug "Setting property $key to $val for section $section"
-          tdict set p config $section $key $val
-        }
-      }
-    }
+  proc CreateHogProject {project_name {repo_path .}} {
+    set proj [HogProjectObj::New $project_name $repo_path]
+
     return $p
   }
 
@@ -73,61 +99,73 @@ namespace eval Projects {
     set ret [tdict create]
     foreach conf [lsort [findFiles [file normalize $top_path] hog.conf]] {
       set name [Relative $top_path [file dirname $conf]]
-      tdict set ret $name [GetInfo $name $repo_path]
+      tdict set ret $name [CreateHogProject $name $repo_path]
     }
     return $ret
   }
 
-  # Populate list_files, libraries, filesets, project_files on hog_project.
-  # Mutates the project dict in-place via upvar.
-  # This lets us lazy load the files as needed rather than parsing every
-  # projects listfile at once
-  proc LoadListFiles {hog_projectVar {ext_path ""} {tool ""} {exts {.src .con .sim .ext .ipb}}} {
+  ## @brief Populate list_files, libraries, filesets and project_files of a project from its list files
+  #  @details Adapter over the legacy GetHogFiles, so the new core reads list files exactly like the
+  #  legacy launcher: same files, library names, filesets and SHA. Each file becomes a HogFileObj
+  #  whose properties are typed by the ListFile codecs (e.g. VHDL std, IPbus generated_vhd).
+  #  Mutates the project in place, so list files are only read for the projects that need them.
+  #  @param[in,out] hog_projectVar the name of the variable holding the HogProjectObj
+  #  @param[in]     ext_path       the path of the external libraries; .ext list files are skipped if empty
+  #  @param[in]     exts           the list-file extensions to read
+  proc LoadListFiles {hog_projectVar {ext_path ""} {exts {.src .con .sim .ext .ipb}}} {
+    # We need this to retrieve the project object from the variable name
     upvar 1 $hog_projectVar p
-
     set list_path [tdict getval $p list_path]
     set repo_path [Repo::Get repo_path]
+    set tool      [tdict getval $p tool]
 
-    if {$tool eq ""} {
-      set _conf [file normalize [file join [file dirname $list_path] hog.conf]]
-      if {[file exists $_conf]} {
-        set tool [string tolower [lindex [GetIDEFromConf $_conf] 0]]
+    if {$ext_path eq "" && ".ext" in $exts} {
+      if {[llength [glob -nocomplain -directory $list_path *.ext]]} {
+        Msg Warning "Skipping the .ext list files of [tdict getval $p project_name]: no ext_path provided."
       }
+      set exts [lsearch -all -inline -not -exact $exts .ext]
+    }
+    # GetHogFiles reads every list file when given an empty pattern
+    if {[llength $exts] == 0} { return }
+    set pattern [join $exts ,]
+
+    lassign [ListFile::GetHogFiles -tool $tool -list_files $pattern -ext_path $ext_path "$list_path/" $repo_path] \
+      libraries properties filesets
+
+    set lib_filesets [dict create]
+    dict for {fs libs} $filesets {
+      foreach lib $libs { dict lappend lib_filesets $lib $fs }
     }
 
-    foreach list_file [lsort [glob -nocomplain -directory $list_path "*"]] {
-      set ext [file extension $list_file]
-      if {$ext ni $exts} { continue }
-      if {$ext eq ".ext" && $ext_path eq ""} {
-        Msg Warning "Skipping $list_file: no ext_path provided."
-        continue
+    dict for {lib files} $libraries {
+      set list_ext [file extension $lib]
+      set file_lib [file rootname $lib]
+      set fsets    [Utils::DictGet $lib_filesets $lib]
+      if {$fsets eq ""} {
+        # Libraries not coming from a list file (HLS components declared in hog.conf) have no fileset
+        set fsets [expr {$list_ext eq ".con" ? "constrs_1" : $list_ext eq ".sim" ? $file_lib : "sources_1"}]
       }
-      set root_path [expr {$ext eq ".ext" ? $ext_path : $repo_path}]
-      set lib       [file rootname [file tail $list_file]]
-      set lf_list   [tdict get $p list_files]
-      tlist append lf_list [tstr [file normalize $list_file]]
-      tdict set p list_files $lf_list
-      _ParseListFile p $list_file $root_path $lib "" $tool
-    }
-
-    # Auto-discover HLS components in hog.conf without a .src list file.
-    set proj_conf [file normalize [file join [file dirname $list_path] hog.conf]]
-    if {[file exists $proj_conf]} {
-      set hls_configs [GetHlsConfigsFromProjConf $proj_conf $repo_path]
-      set tracked [dict create]
-      tdict for {fp _} [tdict get $p project_files] { dict set tracked $fp 1 }
-      dict for {comp_name cfg_abs} $hls_configs {
-        if {[dict exists $tracked $cfg_abs]} { continue }
-        set lib_name "${comp_name}.src"
-        _AddFile p [ListFile::HogFileObj::New $cfg_abs -library $lib_name -fileset sources_1]
-        dict set tracked $cfg_abs 1
-        foreach hls_extra [ExpandHlsConfigFiles $cfg_abs] {
-          if {[dict exists $tracked $hls_extra]} { continue }
-          _AddFile p [ListFile::HogFileObj::New $hls_extra -library $lib_name -fileset sources_1]
-          dict set tracked $hls_extra 1
+      foreach f $files {
+        foreach fs $fsets {
+          set hog_file [ListFile::Codec::Decode $f $list_ext $file_lib $fs [Utils::DictGet $properties $f] $tool]
+          tdict set hog_file libraries [tlist createstr $lib]
+          _AddFile p $hog_file
         }
       }
     }
+
+    # In SHA mode GetHogFiles also returns every list file it opened, nested ones included
+    lassign [ListFile::GetHogFiles -tool $tool -list_files $pattern -sha_mode -ext_path $ext_path "$list_path/" $repo_path] sha_libraries
+    set lf_list [tdict get $p list_files]
+    dict for {_ files} $sha_libraries {
+      foreach f $files {
+        set f [file normalize $f]
+        if {[file extension $f] in {.src .con .sim .ext .ipb .chb} && ![tlist elemExists $lf_list $f]} {
+          tlist append lf_list [tstr $f]
+        }
+      }
+    }
+    tdict set p list_files $lf_list
   }
 
   # Merge a HogFileObj into the project's libraries/filesets/project_files.
@@ -159,68 +197,30 @@ namespace eval Projects {
     tdict set p project_files $files
   }
 
-  # Parse a single list file into the project.
-  proc _ParseListFile {hog_projectVar list_file path lib fileset tool} {
-    upvar 1 $hog_projectVar p
-
-    set ext [file extension $list_file]
-    if {$fileset eq ""} {
-      switch $ext {
-        .sim    { set fileset $lib }
-        .con    { set fileset "constrs_1" }
-        default { set fileset "sources_1" }
+  ## Returns the group name from the project directory
+  #
+  #  @param[in]    proj_dir project directory
+  #  @param[in]    repo_dir repository directory
+  #
+  #  @return       the group name without initial and final slashes
+  #
+  proc GetGroupName {proj_dir repo_dir} {
+    if {[regexp {^(.*)/(Top|Projects)/+(.*?)/*$} $proj_dir dummy possible_repo_dir proj_or_top dir]} {
+      # The Top or Project folder is in the root of a the git repository
+      if {[file normalize $repo_dir] eq [file normalize $possible_repo_dir]} {
+        set group [file dir $dir]
+        if {$group == "."} {
+          set group ""
+        }
+      } else {
+        # The Top or Project folder is NOT in the root of a git repository
+        Msg Warning "Project directory $proj_dir seems to be in $possible_repo_dir which is not a the main Git repository $repo_dir."
       }
+    } else {
+      Msg Warning "Could not parse project directory $proj_dir"
+      set group ""
     }
-
-    set fp [open $list_file r]
-    set data [ExtractFilesSection [split [read $fp] "\n"]]
-    close $fp
-
-    foreach line $data {
-      if {[regexp {^[\t\s]*$} $line] || [regexp {^[\t\s]*#} $line]} { continue }
-
-      set tokens  [regexp -all -inline {\S+} $line]
-      set srcfile "$path/[lindex $tokens 0]"
-      set srcfiles [glob -nocomplain $srcfile]
-
-      if {$srcfiles != $srcfile && ![string equal $srcfiles ""]} {
-        Msg Debug "Wildcard source expanded from $srcfile to $srcfiles"
-      } elseif {![file exists $srcfile]} {
-        Msg CriticalWarning "File: $srcfile (from list file: $list_file) does not exist."
-        continue
-      }
-
-      foreach vhdlfile $srcfiles {
-        if {![file exists $vhdlfile]} { continue }
-        set vhdlfile   [file normalize $vhdlfile]
-        set fext       [file extension $vhdlfile]
-        set raw_tokens [lrange $tokens 1 end]
-
-        lassign [ListFile::Codec::ExtractMeta $raw_tokens $lib] file_lib ref_path remaining
-
-        if {$fext eq $ext} {
-          set ref_path [expr {$ref_path eq "" ? $path : [file normalize $path/$ref_path]}]
-          _ParseListFile p $vhdlfile $ref_path $file_lib $fileset $tool
-          continue
-        }
-
-        if {$fext in {.src .sim .con}} {
-          Msg Error "$vhdlfile cannot be included in $list_file; $fext must be their own list file."
-        }
-
-        set hog_file [ListFile::Codec::Decode $vhdlfile $ext $file_lib $fileset $remaining $tool]
-        _AddFile p $hog_file
-
-        if {$ext eq ".src" && $fext eq ".cfg"} {
-          set lib_name [tlist getval [tdict get $hog_file libraries] 0]
-          foreach hls_extra [ExpandHlsConfigFiles $vhdlfile] {
-            if {$hls_extra eq $vhdlfile} { continue }
-            Msg Debug "HLS cfg expansion: adding $hls_extra to $lib_name"
-            _AddFile p [ListFile::HogFileObj::New $hls_extra -library $lib_name -fileset $fileset]
-          }
-        }
-      }
-    }
+    return $group
   }
 
   # Query a loaded HogProjectObj's project_files with optional regex filters.
@@ -275,6 +275,25 @@ namespace eval Projects {
     return $result
   }
 
+  ## Get the Project flavour
+  #
+  #  @param[in]    proj_name The project name
+  proc GetProjectFlavour {proj_name} {
+    # Calculating flavour if any
+    set flavour [string map {. ""} [file extension $proj_name]]
+    if {$flavour != ""} {
+      if {[string is integer $flavour]} {
+        Msg Info "Project $proj_name has flavour = $flavour, the generic variable FLAVOUR will be set to $flavour"
+      } else {
+        Msg Warning "Project name has a unexpected non numeric extension, flavour will be set to -1"
+        set flavour -1
+      }
+    } else {
+      set flavour -1
+    }
+    return $flavour
+  }
+
   # All tracked paths for SHA computation: list files (+ their symlink targets)
   # plus all project_files
   proc SHAFiles {hog_project} {
@@ -282,7 +301,7 @@ namespace eval Projects {
     tlist foreachval lf [tdict get $hog_project list_files] {
       lappend paths $lf
       if {[file exists $lf] && [file type $lf] eq "link"} {
-        lappend paths [GetLinkedFile $lf]
+        lappend paths [Utils::GetLinkedFile $lf]
       }
     }
     lappend paths {*}[GetProjectFiles $hog_project -as paths]

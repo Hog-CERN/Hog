@@ -6,42 +6,6 @@ namespace eval Version {
           && [namespace exists ::Projects] && [namespace exists ::Repo]}
   }
 
-  ## @brief Shadow check: compare the files GetHogFiles found with what the new core finds
-  #
-  # Legacy result is still the one used; this only warns, so the versions cannot change.
-  # shortcut: compares file sets only, not library names; drop once the core result is used directly.
-  #
-  # @param[in] ext       the list-file extension, e.g. .src
-  # @param[in] proj_dir  the project top directory (Top/<project>)
-  # @param[in] repo_path the repository path
-  # @param[in] legacy    the libraries dict returned by GetHogFiles -sha_mode
-  proc CompareHogFiles {ext proj_dir repo_path legacy} {
-    if {![UseCore]} { return }
-    set old {}
-    dict for {_ files} $legacy { foreach f $files { lappend old [file normalize $f] } }
-    set name [Relative [file normalize $repo_path/Top] [file normalize $proj_dir]]
-    if {[catch {
-      set p [HogProjectObj::New $name $repo_path]
-      Projects::LoadListFiles p "" "" [list $ext]
-      set new [lmap f [Projects::SHAFiles $p] {file normalize $f}]
-    } err]} {
-      Msg CriticalWarning "New core could not read the $ext list files of $name: $err"
-      return
-    }
-    set old [lsort -unique $old]
-    set new [lsort -unique $new]
-    set only_old {}
-    set only_new {}
-    foreach f $old { if {$f ni $new} { lappend only_old $f } }
-    foreach f $new { if {$f ni $old} { lappend only_new $f } }
-    if {[llength $only_old] || [llength $only_new]} {
-      Msg CriticalWarning "Legacy and new core disagree on the $ext files of $name.\
-        \n Only legacy: $only_old\n Only new core: $only_new"
-    } else {
-      Msg Debug "Legacy and new core agree on the $ext files of $name ([llength $old] files)."
-    }
-  }
-
   ## Get custom Hog describe for the project under investigation
   #
   #  @param[in] proj_dir    the top directory of the project (e.g. repo_path/Top/group/project)
@@ -158,7 +122,7 @@ namespace eval Version {
     }
 
     set old_path [pwd]
-    set conf_files [GetConfFiles $proj_dir]
+    set conf_files [Conf::GetConfFiles $proj_dir]
 
     # This will be the list of all the SHAs of this project, the most recent will be picked up as GLOBAL SHA
     set SHAs ""
@@ -203,8 +167,7 @@ namespace eval Version {
     set vers ""
     set hashes ""
     # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-    lassign [GetHogFiles -list_files "*.src" -sha_mode "$proj_dir/list/" $repo_path] src_files dummy
-    CompareHogFiles .src $proj_dir $repo_path $src_files
+    lassign [ListFile::GetHogFiles -list_files "*.src" -sha_mode "$proj_dir/list/" $repo_path] src_files dummy
     dict for {f files} $src_files {
       # library names have a .src extension in values returned by GetHogFiles
       set name [file rootname [file tail $f]]
@@ -232,8 +195,7 @@ namespace eval Version {
     # Read constraint list files
     set cons_hashes ""
     # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-    lassign [GetHogFiles -list_files "*.con" -sha_mode "$proj_dir/list/" $repo_path] cons_files dummy
-    CompareHogFiles .con $proj_dir $repo_path $cons_files
+    lassign [ListFile::GetHogFiles -list_files "*.con" -sha_mode "$proj_dir/list/" $repo_path] cons_files dummy
     dict for {f files} $cons_files {
       #library names have a .con extension in values returned by GetHogFiles
       set name [file rootname [file tail $f]]
@@ -259,8 +221,7 @@ namespace eval Version {
     if {$sim == 1} {
       set sim_hashes ""
       # Specify sha_mode 1 for GetHogFiles to get all the files, including the list-files themselves
-      lassign [GetHogFiles -list_files "*.sim" -sha_mode "$proj_dir/list/" $repo_path] sim_files dummy
-      CompareHogFiles .sim $proj_dir $repo_path $sim_files
+      lassign [ListFile::GetHogFiles -list_files "*.sim" -sha_mode "$proj_dir/list/" $repo_path] sim_files dummy
       dict for {f files} $sim_files {
         #library names have a .sim extension in values returned by GetHogFiles
         set name [file rootname [file tail $f]]
@@ -333,8 +294,7 @@ namespace eval Version {
     # Ipbus XML
     if {[llength [glob -nocomplain $proj_dir/list/*.ipb]] > 0} {
       #Msg Info "Found IPbus XML list file, evaluating version and SHA of listed files..."
-      lassign [GetHogFiles -list_files "*.ipb" -sha_mode "$proj_dir/list/" $repo_path] xml_files dummy
-      CompareHogFiles .ipb $proj_dir $repo_path $xml_files
+      lassign [ListFile::GetHogFiles -list_files "*.ipb" -sha_mode "$proj_dir/list/" $repo_path] xml_files dummy
       set xml_source_files [dict get $xml_files "xml.ipb"]
       lassign [GetPathVersion $xml_source_files] xml_ver xml_hash
       lappend SHAs $xml_hash
@@ -356,7 +316,7 @@ namespace eval Version {
 
     # Cheby register-map sources
     if {[llength [glob -nocomplain $proj_dir/list/*.chb]] > 0} {
-      lassign [GetHogFiles -list_files "*.chb" -sha_mode "$proj_dir/list/" $repo_path] cheby_files dummy
+      lassign [ListFile::GetHogFiles -list_files "*.chb" -sha_mode "$proj_dir/list/" $repo_path] cheby_files dummy
       if {[dict exists $cheby_files "cheby.chb"]} {
         set cheby_source_files [dict get $cheby_files "cheby.chb"]
         lassign [GetPathVersion $cheby_source_files] cheby_ver cheby_hash
@@ -378,7 +338,7 @@ namespace eval Version {
     set user_ip_repo_vers ""
     # User IP Repository (Vivado only, hog.conf only)
     if {[file exists [lindex $conf_files 0]]} {
-      set PROPERTIES [ReadConf [lindex $conf_files 0]]
+      set PROPERTIES [Conf::Read [lindex $conf_files 0]]
       if {[dict exists $PROPERTIES main]} {
         set main [dict get $PROPERTIES main]
         dict for {p v} $main {
@@ -499,12 +459,12 @@ namespace eval Version {
       Msg CriticalWarning "Empty SHA found"
       set ver "v0.0.0"
     } else {
-      lassign [GitRet "tag --sort=creatordate --contain $SHA -l v*.*.* -l b*v*.*.*"] status result
+      lassign [Git::RunRet "tag --sort=creatordate --contain $SHA -l v*.*.* -l b*v*.*.*"] status result
 
       if {$status == 0} {
         if {[regexp {^ *$} $result]} {
           # We do not want the most recent tag, we want the biggest value
-          lassign [GitRet "log --oneline --pretty=\"%d\""] status2 tag_list
+          lassign [Git::RunRet "log --oneline --pretty=\"%d\""] status2 tag_list
           #Msg Status "List of all tags including $SHA: $tag_list."
           #cleanup the list and get only the tags
           set pattern {tag: v\d+\.\d+\.\d+}
@@ -547,10 +507,10 @@ namespace eval Version {
             set is_hotfix 0
             set enable_develop_branch $force_develop
 
-            set branch_name [Git {rev-parse --abbrev-ref HEAD}]
+            set branch_name [Git::Run {rev-parse --abbrev-ref HEAD}]
 
             if {[file exists $repo_conf]} {
-              set PROPERTIES [ReadConf $repo_conf]
+              set PROPERTIES [Conf::Read $repo_conf]
               # [main] section
               if {[dict exists $PROPERTIES main]} {
                 set mainDict [dict get $PROPERTIES main]
@@ -585,7 +545,7 @@ namespace eval Version {
               # if the branch_name is HEAD (not a legal branch name btw)
               # then the branch has been checked out in a detached head state
               # this is a fallback condition to enable finding the branch name that the commit is linked too
-              set log_refs [Git {show -s --pretty=%D HEAD}]
+              set log_refs [Git::Run {show -s --pretty=%D HEAD}]
               set branch_list [split $log_refs ","]
               Msg Debug "list of possible branch refs $log_refs"
 

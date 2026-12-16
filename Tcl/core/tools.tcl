@@ -69,8 +69,7 @@ namespace eval Tools {
   proc Launch {tool} {
     set tool_ns [ResolveAlias $tool]
     if {$tool_ns eq "" || [info commands ${tool_ns}::Launch] eq ""} {
-      return -code error -errorcode {HOG_TOOL_FAILED 1} \
-        "Tool '$tool' not found or has no Launch proc"
+      return -code error -errorcode {HOG_TOOL_FAILED 1} "Tool '$tool' not found or has no Launch proc"
     }
     # Stamp identity for any IDE child this Launch execs; restore so a nested
     # boot can't leave the parent mislabeled.
@@ -140,10 +139,7 @@ namespace eval Tools {
   proc _gitInfoFor {entry} {
     set git_info { commit "unknown" date "unknown" ver "unknown" }
     if {$entry eq ""} { return $git_info }
-    set cwd [pwd]
-    cd [file dirname $entry]
-    set git_ret [GitRet [list log -n 1 --decorate "--format=commit {%h} tag {%d} date {%ad}" --date=short] .]
-    cd $cwd
+    set git_ret [Git::RunRet [list -C [file dirname $entry] log -n 1 --decorate "--format=commit {%h} tag {%d} date {%ad}" --date=short]]
 
     if {[lindex $git_ret 0] == 0 && [llength [lindex $git_ret 1]] > 0} {
       set git_info [lindex $git_ret 1]

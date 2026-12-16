@@ -342,7 +342,7 @@ def ExportHlsRtl(component_name, work_dir, output_dir, language):
     for src_file in found_files:
       dst = os.path.join(output_dir, os.path.basename(src_file))
       PrintInfo("Exporting: %s -> %s" % (os.path.basename(src_file), dst))
-      shutil.copy2(src_file, dst)
+      shutil.copyfile(src_file, dst)
 
     PrintInfo("Exported %d %s file(s) for '%s'" % (len(found_files), lang.upper(), component_name))
     return True
@@ -397,7 +397,7 @@ def ExportHlsIp(component_name, work_dir, output_dir):
     for src_file in found_files:
       dst = os.path.join(output_dir, os.path.basename(src_file))
       PrintInfo("Exporting: %s -> %s" % (os.path.basename(src_file), dst))
-      shutil.copy2(src_file, dst)
+      shutil.copyfile(src_file, dst)
 
     PrintInfo("Exported %d IP file(s) for '%s'" % (len(found_files), component_name))
     return True
@@ -460,7 +460,7 @@ def CollectHlsReports(component_name, work_dir, output_dir):
     for report in found_reports:
       dst = os.path.join(hls_report_dir, os.path.basename(report))
       PrintInfo("Copying report: %s -> %s" % (report, dst))
-      shutil.copy2(report, dst)
+      shutil.copyfile(report, dst)
 
     PrintInfo("Collected %d report(s) for '%s'" % (len(found_reports), component_name))
     return True

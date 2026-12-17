@@ -84,6 +84,7 @@ namespace eval Tools::Vivado {
 
   #Add vivado-only commands
   source [file join [file dirname [info script]] commands.tcl]
+  source [file join [file dirname [info script]] ip_cache.tcl]
 
   proc Launch {} {
     set script [Launcher::Get script]
@@ -200,6 +201,12 @@ namespace eval Tools::Vivado {
     ConfigureSimulation
     ManageIPs
     Generics::Apply create
+    set post_file [CurrentProject::GetOr config post_creation_file ""]
+    if {[file exists $post_file]} {
+      Msg Info "Found post-creation Tcl script $post_file, executing it..."
+      uplevel #0 [list source $post_file]
+    }
+    CheckExtraFiles
   }
 
   ## @brief Configure Vivado project properties
@@ -814,16 +821,236 @@ namespace eval Tools::Vivado {
     if {[CurrentProject::Get HOG_IP_PATH] != ""} {
       Msg Info "HOG_IP_PATH is set, will pull/push synthesised IPs from/to [CurrentProject::Get HOG_IP_PATH]."
 
-      lassign [CheckRemoteIpPath [Repo::Get repo_path] [CurrentProject::Get HOG_IP_PATH]] system_ready on_eos on_rclone rclone_config_path
-      if {$system_ready == 1} {
+      set remote [RemoteStorage::Open [Repo::Get repo_path] [CurrentProject::Get HOG_IP_PATH]]
+      if {$remote ne ""} {
         foreach ip $ips {
-          HandleIP pull [get_property IP_FILE $ip] [CurrentProject::Get HOG_IP_PATH] [Repo::Get repo_path] [get_property IP_OUTPUT_DIR $ip]\
-          $on_eos $on_rclone $rclone_config_path
+          HandleIP pull [get_property IP_FILE $ip] $remote [Repo::Get repo_path]
         }
       }
     } else {
       Msg Info "HOG_IP_PATH not set, will not push/pull synthesised IPs."
     }
+  }
+
+  proc ExtractProjectFiles {} {
+    set project_file [CurrentProject::Get project_file]
+    set libraries [dict create]
+    set simlibraries [dict create]
+    set constraints [dict create]
+    set properties [dict create]
+    set consets [dict create]
+    set srcsets [dict create]
+    set simsets [dict create]
+
+    set all_filesets [get_filesets]
+    set simulator [get_property target_simulator [current_project]]
+    set top [get_property "top" [current_fileset]]
+    set topfile [GetTopFile]
+    dict lappend properties $topfile "top=$top"
+
+    foreach fs $all_filesets {
+      if {$fs == "utils_1"} {
+        # Skipping utility fileset
+        continue
+      }
+
+      set all_files [get_files -quiet -of_objects [get_filesets $fs]]
+      set fs_type [get_property FILESET_TYPE [get_filesets $fs]]
+
+      if {$fs_type == "BlockSrcs"} {
+        # Vivado creates for each ip a blockset... Let's redirect to sources_1
+        set dict_fs "sources_1"
+      } else {
+        set dict_fs $fs
+      }
+      foreach f $all_files {
+        # Ignore files that are part of the vivado/planahead project but would not be reflected
+        # in list files (e.g. generated products from ip cores)
+        set ignore 0
+        # Generated files point to a parent composite file;
+        # planahead does not have an IS_GENERATED property
+        if {[Utils::IsInList "IS_GENERATED" [list_property [GetFile $f $fs]]]} {
+          if {[lindex [get_property IS_GENERATED [GetFile $f $fs]] 0] != 0} {
+            set ignore 1
+          }
+        }
+
+        if {[get_property FILE_TYPE [GetFile $f $fs]] == "Configuration Files"} {
+          set ignore 1
+        }
+
+
+        if {[Utils::IsInList "CORE_CONTAINER" [list_property [GetFile $f $fs]]]} {
+          if {[get_property CORE_CONTAINER [GetFile $f $fs]] != ""} {
+            if {[file extension $f] == ".xcix"} {
+              set f [get_property CORE_CONTAINER [GetFile $f $fs]]
+            } else {
+              set ignore 1
+            }
+          }
+        }
+
+        if {[Utils::IsInList "SCOPED_TO_REF" [list_property [GetFile $f $fs]]]} {
+          if {[get_property SCOPED_TO_REF [GetFile $f $fs]] != ""} {
+            dict lappend properties $f "scoped_to_ref=[get_property SCOPED_TO_REF [GetFile $f $fs]]"
+          }
+        }
+
+        if {[Utils::IsInList "SCOPED_TO_CELLS" [list_property [GetFile $f $fs]]]} {
+          if {[get_property SCOPED_TO_CELLS [GetFile $f $fs]] != ""} {
+            dict lappend properties $f "scoped_to_cells=[regsub " " [get_property SCOPED_TO_CELLS [GetFile $f $fs]] ","]"
+          }
+        }
+
+        if {[Utils::IsInList "PARENT_COMPOSITE_FILE" [list_property [GetFile $f $fs]]]} {
+          set ignore 1
+        }
+
+        # Ignore nocattrs.dat for Versal
+        if {[file tail $f] == "nocattrs.dat"} {
+          set ignore 1
+        }
+
+        if {!$ignore} {
+          if {[file extension $f] != ".coe"} {
+            set f [file normalize $f]
+          }
+          lappend files $f
+          set type [get_property FILE_TYPE [GetFile $f $fs]]
+          # Added a -quiet because some files (.v, .sv) don't have a library
+          set lib [get_property -quiet LIBRARY [GetFile $f $fs]]
+
+          # Type can be complex like VHDL 2008, in that case we want the second part to be a property
+          Msg Debug "File $f Extension [file extension $f] Type [lindex $type 0]"
+
+          if {[string equal [lindex $type 0] "VHDL"] && [llength $type] == 1} {
+            set prop "93"
+          } elseif {[string equal [lindex $type 0] "VHDL"] && [string equal [lindex $type 1] "2019"]} {
+            # VHDL 2019 must be reported as an explicit property, unlike VHDL 2008
+            # (the default, kept propertyless below) so it matches the "2019" tag
+            # used in list files.
+            set type "VHDL"
+            set prop "2019"
+          } elseif {[string equal [lindex $type 0] "Block"] && [string equal [lindex $type 1] "Designs"]} {
+            set type "IP"
+            set prop ""
+          } elseif {[string equal $type "SystemVerilog"] && [file extension $f] != ".sv" && [file extension $f] != ".svp"} {
+            set prop "SystemVerilog"
+          } elseif {[string equal [lindex $type 0] "XDC"] && [file extension $f] != ".xdc"} {
+            set prop "XDC"
+          } elseif {[string equal $type "Verilog Header"] && [file extension $f] != ".vh" && [file extension $f] != ".svh"} {
+            set prop "verilog_header"
+          } elseif {[string equal $type "Verilog Template"] && [file extension $f] == ".v" && [file extension $f] != ".sv"} {
+            set prop "verilog_template"
+          } else {
+            set type [lindex $type 0]
+            set prop ""
+          }
+          #If type is "VHDL 2008" we will keep only VHDL
+          if {![string equal $prop ""]} {
+            dict lappend properties $f $prop
+          }
+          # check where the file is used and add it to prop
+          if {[string equal $fs_type "SimulationSrcs"]} {
+            # Simulation sources
+            if {[string equal $type "VHDL"]} {
+              set library "${lib}.sim"
+            } else {
+              set library "others.sim"
+            }
+
+            if {[Utils::IsInList $library [Utils::DictGet $simsets $dict_fs]] == 0} {
+              dict lappend simsets $dict_fs $library
+            }
+
+            dict lappend simlibraries $library $f
+          } elseif {[string equal $type "VHDL"]} {
+            # VHDL files (both 2008 and 93)
+            if {[Utils::IsInList "${lib}.src" [Utils::DictGet $srcsets $dict_fs]] == 0} {
+              dict lappend srcsets $dict_fs "${lib}.src"
+            }
+            dict lappend libraries "${lib}.src" $f
+          } elseif {[string first "IP" $type] != -1} {
+            # IPs
+            if {[Utils::IsInList "ips.src" [Utils::DictGet $srcsets $dict_fs]] == 0} {
+              dict lappend srcsets $dict_fs "ips.src"
+            }
+            dict lappend libraries "ips.src" $f
+            Msg Debug "Appending $f to ips.src"
+          } elseif {[string equal $fs_type "Constrs"]} {
+            # Constraints
+            if {[Utils::IsInList "sources.con" [Utils::DictGet $consets $dict_fs]] == 0} {
+              dict lappend consets $dict_fs "sources.con"
+            }
+            dict lappend constraints "sources.con" $f
+          } else {
+            # Verilog and other files
+            if {[Utils::IsInList "others.src" [Utils::DictGet $srcsets $dict_fs]] == 0} {
+              dict lappend srcsets $dict_fs "others.src"
+            }
+            dict lappend libraries "others.src" $f
+            Msg Debug "Appending $f to others.src"
+          }
+
+          if {[lindex [get_property -quiet used_in_synthesis [GetFile $f $fs]] 0] == 0} {
+            dict lappend properties $f "nosynth"
+          }
+          if {[lindex [get_property -quiet used_in_implementation [GetFile $f $fs]] 0] == 0} {
+            dict lappend properties $f "noimpl"
+          }
+          if {[lindex [get_property -quiet used_in_simulation [GetFile $f $fs]] 0] == 0} {
+            dict lappend properties $f "nosim"
+          }
+          if {[lindex [get_property -quiet IS_MANAGED [GetFile $f $fs]] 0] == 0 && [file extension $f] != ".xcix"} {
+            dict lappend properties $f "locked"
+          }
+        }
+      }
+    }
+
+    dict lappend properties "Simulator" [get_property target_simulator [current_project]]
+    return [list [dict merge $libraries $simlibraries $constraints] $properties [dict merge $srcsets $simsets $consets]]
+
+  }
+
+  ## @brief Record the files added to the project outside the list files (e.g. by user scripts)
+  #  @details Compares the project content (ExtractProjectFiles) with the list-file content of the
+  #  current project and writes each extra file with its md5sum to .hog/extra.files (sources),
+  #  .hog/extrasim.files (simulation) or .hog/extracon.files (constraints) in the project directory.
+  proc CheckExtraFiles {} {
+    lassign [ExtractProjectFiles] prj_libraries
+    set list_files [tdict get [CurrentProject::GetProjectObj] project_files]
+    set hog_dir "[get_property DIRECTORY [current_project]]/.hog"
+    file mkdir $hog_dir
+    set out [dict create .src $hog_dir/extra.files .sim $hog_dir/extrasim.files .con $hog_dir/extracon.files]
+    dict for {ext name} $out { set ch($ext) [open $name w] }
+
+    dict for {lib files} $prj_libraries {
+      set ext [file extension $lib]
+      foreach f $files {
+        if {$ext eq ".src" && [file extension $f] eq ".xcix"} {
+          Msg Warning "IP $f is packed in a .xcix core container. \
+          This files are not suitable for version control systems. We recommend to use .xci files instead."
+          continue
+        }
+        if {$ext eq ".src" && [file extension $f] eq ".xci" && [get_property CORE_CONTAINER [get_files $f]] ne ""} {
+          Msg Info "$f is a virtual IP file in a core container. Ignoring it..."
+          continue
+        }
+        set path [file normalize $f]
+        if {[tdict exists $list_files $path] && $lib in [tnative [tdict get $list_files $path libraries]]} {
+          continue
+        }
+        if {[file extension $f] eq ".bd"} {
+          # Generating BD products to save md5sum of already modified BD
+          Msg Info "Generating targets of $f..."
+          generate_target all [get_files $f]
+        }
+        puts $ch($ext) "$f [Utils::Md5Sum $f]"
+        Msg Info "$f (lib: $lib) has been generated by an external script. Adding to [dict get $out $ext]..."
+      }
+    }
+    foreach ext [array names ch] { close $ch($ext) }
   }
 
   ## @brief Apply the Hog generics to the project, called by Generics::Apply

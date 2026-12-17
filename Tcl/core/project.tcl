@@ -35,6 +35,7 @@ namespace eval HogProjectObj {
       top_name         [tstr $top_name] \
       synth_top_module [tstr "top_${top_name}"] \
       tool             [tstr ""] \
+      tool_version     [tstr ""] \
       config           [tdict create] \
       list_files       [tlist create] \
       libraries        [tlist create] \
@@ -45,8 +46,10 @@ namespace eval HogProjectObj {
     if {[dict exists $args -config]}        { tdict set p config        [dict get $args -config] }
     if {[dict exists $args -user]}          { tdict set p user          [dict get $args -user] }
     if {[file exists [tdict getval $p conf_path]]} {
-      tdict set p tool [string tolower [lindex [Conf::GetIDE [tdict getval $p conf_path]] 0]]
-      lassign [Conf::GetConfFiles $proj_dir] conf_file sim_file pre_file post_file pre_rtl_file post_rtl_file
+      lassign [Conf::GetIDE [tdict getval $p conf_path]] tool tool_version
+      tdict set p tool [string tolower $tool]
+      tdict set p tool_version $tool_version
+      lassign [Conf::GetConfFiles $proj_path] conf_file sim_file pre_file post_file pre_rtl_file post_rtl_file
       tdict set p config sim_file [tstr $sim_file]
       tdict set p config pre_creation_file [tstr $pre_file]
       tdict set p config post_creation_file [tstr $post_file]
@@ -73,11 +76,20 @@ namespace eval HogProjectObj {
 
     set generics [Conf::GetGenerics $project_name]
     tdict set p config generics [tdict create {*}$generics]
-    set simset_generics [tdict create]
-    dict for {simset gens} [Conf::GetSimsetGenerics $project_name] {
-      tdict set simset_generics $simset [tdict create {*}$gens]
+    # simset generics live in the [generics] section of each .sim list file
+    # simsets (simulator, properties, generics, hog) from the .sim list files; ghdl ones are a separate query
+    set simsets [tdict create]
+    foreach ghdl {0 1} {
+      dict for {name s} [ListFile::GetSimSets $project_name $repo_path "" $ghdl] {
+        tdict set simsets $name simulator [tstr [Utils::DictGet $s simulator]]
+        foreach sec {properties generics hog} {
+          tdict set simsets $name $sec [tdict create {*}[Utils::DictGet $s $sec]]
+        }
+      }
     }
-    tdict set p config simset_generics $simset_generics
+    tdict set p simsets $simsets
+
+    # tdict set p config simset_generics $simset_generics
     return $p
   }
 
@@ -89,20 +101,33 @@ namespace eval Projects {
   # Load a project from disk — reads hog.conf and returns a HogProjectObj.
   proc CreateHogProject {project_name {repo_path .}} {
     set proj [HogProjectObj::New $project_name $repo_path]
+    return $proj
+  }
 
-    return $p
+  ## @brief The files the IDE project actually contains, as a HogProjectObj
+  proc FromIde {project_name} {
+    set ide [HogProjectObj::New $project_name [Repo::Get repo_path]]
+    lassign [[ActiveTool::CurrentTool]::ExtractProjectFiles] libraries properties filesets
+    AddFromDicts ide $libraries $properties $filesets
+    return $ide
   }
 
   # Return a tdict of all projects in the repo (project_name → HogProjectObj).
   proc GetAll {{repo_path .}} {
     set top_path [file normalize $repo_path/Top]
     set ret [tdict create]
-    foreach conf [lsort [findFiles [file normalize $top_path] hog.conf]] {
-      set name [Relative $top_path [file dirname $conf]]
-      tdict set ret $name [CreateHogProject $name $repo_path]
+    foreach conf [lsort [Utils::FindFiles $top_path hog.conf]] {
+      set name [Utils::Relative $top_path [file dirname $conf]]
+      if {[catch {CreateHogProject $name $repo_path} proj]} {
+        Msg Warning "Skipping project $name, its configuration is wrong: $proj"
+      } else {
+        tdict set ret $name $proj
+      }
     }
     return $ret
   }
+
+
 
   ## @brief Populate list_files, libraries, filesets and project_files of a project from its list files
   #  @details Adapter over the legacy GetHogFiles, so the new core reads list files exactly like the
@@ -132,6 +157,33 @@ namespace eval Projects {
     lassign [ListFile::GetHogFiles -tool $tool -list_files $pattern -ext_path $ext_path "$list_path/" $repo_path] \
       libraries properties filesets
 
+    AddFromDicts p $libraries $properties $filesets
+
+    # In SHA mode GetHogFiles also returns every list file it opened, nested ones included
+    lassign [ListFile::GetHogFiles -tool $tool -list_files $pattern -sha_mode -ext_path $ext_path "$list_path/" $repo_path] sha_libraries
+    set lf_list [tdict get $p list_files]
+    dict for {_ files} $sha_libraries {
+      foreach f $files {
+        set f [file normalize $f]
+        if {[file extension $f] in {.src .con .sim .ext .ipb .chb} && ![tlist elemExists $lf_list $f]} {
+          tlist append lf_list [tstr $f]
+        }
+      }
+    }
+    tdict set p list_files $lf_list
+  }
+
+  ## @brief Add files to a project from the three dicts GetHogFiles returns
+  #  @details Each file becomes a HogFileObj whose properties are typed by the ListFile codecs, so
+  #  files read from list files and from an IDE project (in the same format) compare equal.
+  #  @param[in,out] hog_projectVar the name of the variable holding the HogProjectObj
+  #  @param[in]     libraries      library name (e.g. lib.src) -> list of files
+  #  @param[in]     properties     file -> list of property tokens
+  #  @param[in]     filesets       fileset name -> list of libraries
+  proc AddFromDicts {hog_projectVar libraries properties filesets} {
+    upvar 1 $hog_projectVar p
+    set tool [tdict getval $p tool]
+
     set lib_filesets [dict create]
     dict for {fs libs} $filesets {
       foreach lib $libs { dict lappend lib_filesets $lib $fs }
@@ -153,19 +205,6 @@ namespace eval Projects {
         }
       }
     }
-
-    # In SHA mode GetHogFiles also returns every list file it opened, nested ones included
-    lassign [ListFile::GetHogFiles -tool $tool -list_files $pattern -sha_mode -ext_path $ext_path "$list_path/" $repo_path] sha_libraries
-    set lf_list [tdict get $p list_files]
-    dict for {_ files} $sha_libraries {
-      foreach f $files {
-        set f [file normalize $f]
-        if {[file extension $f] in {.src .con .sim .ext .ipb .chb} && ![tlist elemExists $lf_list $f]} {
-          tlist append lf_list [tstr $f]
-        }
-      }
-    }
-    tdict set p list_files $lf_list
   }
 
   # Merge a HogFileObj into the project's libraries/filesets/project_files.
@@ -195,6 +234,23 @@ namespace eval Projects {
     tdict set p libraries     $libs
     tdict set p filesets      $fsets
     tdict set p project_files $files
+  }
+
+  # @brief Check if a Hog project exists, and if it exists returns the conf file
+  # if it doesnt returns 0
+  #
+  # @brief project   The project name
+  # @brief repo_path The main path of the git repository
+  proc Exists {project {repo_path .}} {
+    set projects [GetAll $repo_path]
+    if {[tdict exists $projects $project]} {
+      return [tdict get $projects $project]
+    } else {
+      Msg Warning "Project not found. Available projects in $repo_path are"
+      PrintAll $projects
+      Msg Error "Project $project not found in repository $repo_path"
+      return 1
+    }
   }
 
   ## Returns the group name from the project directory
@@ -292,6 +348,20 @@ namespace eval Projects {
       set flavour -1
     }
     return $flavour
+  }
+
+  ## @brief Print the projects with their IDE and description, grouped by folder
+  #  @param[in] projects tdict name -> HogProjectObj (from GetAll)
+  #  @param[in] all      if 0, skip projects whose description marks them as tests
+  proc PrintAll {projects {all 1}} {
+    set g ""
+    tdict for {name p} $projects {
+      set desc [tdict getval $p config description]
+      if {!$all && $desc eq "test"} { continue }
+      set desc [expr {$desc eq "test" ? " - Test project" : $desc ne "" ? " - $desc" : ""}]
+      if {[file dirname $name] ne $g} { set g [file dirname $name]; Msg Status "" }
+      Msg Status "$name ([tdict getval $p tool] [tdict getval $p tool_version])$desc"
+    }
   }
 
   # All tracked paths for SHA computation: list files (+ their symlink targets)

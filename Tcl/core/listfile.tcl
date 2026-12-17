@@ -216,6 +216,95 @@ namespace eval ListFile {
     return $out
   }
 
+  ## @brief Gets the simulation sets from the project
+  #
+  # @param[in] project_name: the name of the project
+  # @param[in] repo_path:    the path to the repository
+  # @param[in] simsets:      a list of simulation sets to retrieve (default: all)
+  # @param[in] ghdl:         if 1, only GHDL simulation sets are returned (default: 0),
+  #                          otherwise only non-GHDL simulation sets are returned
+  # @param[in] no_conf:      if 1, the simulation sets are returned without reading the sim.conf file (default: 0)
+  # @return a      dictionary with the simulation sets, where the keys are the simulation set names
+  #                      and the values are dictionaries with the properties of each simulation set
+  proc GetSimSets {project_name repo_path {simsets ""} {ghdl 0} {no_conf 0}} {
+    set simsets_dict [dict create]
+    set list_dir "$repo_path/Top/$project_name/list"
+    set list_files []
+    if {$simsets != ""} {
+      foreach s $simsets {
+        set list_file "$list_dir/$s.sim"
+        if {[file exists $list_file]} {
+          lappend list_files $list_file
+        } elseif {$s != "sim_1"} {
+          Msg CriticalWarning "Simulation set list file $list_file not found."
+          return ""
+        }
+      }
+    } else {
+      set list_files [glob -nocomplain -directory $list_dir "*.sim"]
+    }
+
+    # Get simulation properties from conf file
+    set proj_dir [file normalize $repo_path/Top/$project_name]
+    set sim_file [file normalize $proj_dir/sim.conf]
+
+    foreach list_file $list_files {
+      set file_name [file tail $list_file]
+      set simset_name [file rootname $file_name]
+      set fp [open $list_file r]
+      set file_data [read $fp]
+      close $fp
+      set data [split $file_data "\n"]
+
+      set firstline [lindex $data 0]
+      # Find simulator
+      if {[regexp {^ *\# *Simulator} $firstline]} {
+        set simulator_prop [regexp -all -inline {\S+} $firstline]
+        set simulator [string tolower [lindex $simulator_prop end]]
+      } else {
+        Msg Warning "Simulator not set in $simset_name.sim. \
+        The first line of $simset_name.sim should be #Simulator <SIMULATOR_NAME>,\
+        where <SIMULATOR_NAME> can be xsim, questa, modelsim, ghdl, riviera, activehdl,\
+        ies, or vcs, e.g. #Simulator questa.\
+        Setting simulator by default to xsim."
+        set simulator "xsim"
+      }
+      if {$simulator eq "skip_simulation"} {
+        Msg Info "Skipping simulation for $simset_name"
+        continue
+      }
+      if {($ghdl == 1 && $simulator != "ghdl") || ($ghdl == 0 && $simulator == "ghdl")} {
+        continue
+      }
+
+      set SIM_PROPERTIES ""
+      if {[file exists $sim_file] && $no_conf == 0} {
+        set SIM_PROPERTIES [Conf::Read $sim_file]
+      }
+
+      set global_sim_props [dict create]
+      dict set global_sim_props "properties" [Utils::DictGet $SIM_PROPERTIES "sim"]
+      dict set global_sim_props "generics" [Utils::DictGet $SIM_PROPERTIES "generics"]
+      dict set global_sim_props "hog" [Utils::DictGet $SIM_PROPERTIES "hog"]
+
+
+      set sim_dict [dict create]
+      dict set sim_dict "simulator" $simulator
+      if {[dict exists $SIM_PROPERTIES $simset_name]} {
+        dict set sim_dict "properties" [Utils::DictGet $SIM_PROPERTIES $simset_name]
+        dict set sim_dict "generics" [Utils::DictGet $SIM_PROPERTIES "$simset_name:generics"]
+        dict set sim_dict "hog" [Utils::DictGet $SIM_PROPERTIES "$simset_name:hog"]
+      } elseif {$no_conf == 0} {
+        # Retrieve properties from .sim file
+        set conf_dict [Conf::Read $list_file]
+        set sim_dict [Utils::MergeDict $sim_dict $conf_dict 0]
+      }
+      set sim_dict [Utils::MergeDict $sim_dict $global_sim_props 0]
+      dict set simsets_dict $simset_name $sim_dict
+    }
+    return $simsets_dict
+  }
+
   # @brief Read a list file and return a list of three dictionaries
   #
   # Additional information is provided with text separated from the file name with one or more spaces
@@ -515,6 +604,28 @@ namespace eval ListFile {
     return [list $libraries $properties $filesets]
   }
 
+  ## @brief Function used to read the list of files generated at creation time by tcl scripts in Project/proj/.hog/extra.files
+  #
+  #  @param[in] extra_file_name the path to the extra.files file
+  #  @returns a dictionary with the full name of the files as key and a SHA as value
+  #
+  proc ReadExtraFileList {extra_file_name} {
+    set extra_file_dict [dict create]
+    if {[file exists $extra_file_name]} {
+      set file [open $extra_file_name "r"]
+      set file_data [read $file]
+      close $file
+
+      set data [split $file_data "\n"]
+      foreach line $data {
+        if {![regexp {^ *$} $line] & ![regexp {^ *\#} $line]} {
+          set ip_and_md5 [regexp -all -inline {\S+} $line]
+          dict lappend extra_file_dict "[lindex $ip_and_md5 0]" "[lindex $ip_and_md5 1]"
+        }
+      }
+    }
+    return $extra_file_dict
+  }
   ## @brief Extract files, libraries and properties from the project's list files
   #
   # @param[in] args The arguments are \<list_path\> \<repository path\>[options]
@@ -646,6 +757,85 @@ namespace eval ListFile {
     }
 
     return [list $libraries $properties $filesets]
+  }
+
+  # @brief Write the content of Hog-library-dictionary created from the project into a .src/.ext/.con list file
+  #
+  # @param[in] libs      The Hog-Library dictionary with the list of files in the project to write
+  # @param[in] props     The Hog-library dictionary with the file sets
+  # @param[in] list_path  The path of the output list file
+  # @param[in] repo_path  The main repository path
+  # @param[in] ext_path   The external path
+  proc WriteListFiles {libs props list_path repo_path {ext_path ""}} {
+    # Writing simulation list files
+    foreach lib [dict keys $libs] {
+      if {[llength [Utils::DictGet $libs $lib]] > 0} {
+        set list_file_name $list_path$lib
+        set list_file [open $list_file_name w]
+        Msg Info "Writing $list_file_name..."
+        puts $list_file "#Generated by Hog on [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]"
+        foreach file [Utils::DictGet $libs $lib] {
+          # Retrieve file properties from prop list
+          set prop [Utils::DictGet $props $file]
+          # Check if file is local to the repository or external
+          if {[Utils::RelativeLocal $repo_path $file] != ""} {
+            set file_path [Utils::RelativeLocal $repo_path $file]
+            puts $list_file "$file_path $prop"
+          } elseif {[Utils::RelativeLocal $ext_path $file] != ""} {
+            set file_path [Utils::RelativeLocal $ext_path $file]
+            set ext_list_file [open "[file rootname $list_file].ext" a]
+            puts $ext_list_file "$file_path $prop"
+            close $ext_list_file
+          } else {
+            # File is not relative to repo or ext_path... Write a Warning and continue
+            Msg Warning "The path of file $file is not relative to your repository. Please check!"
+          }
+        }
+        close $list_file
+      }
+    }
+  }
+
+  # @brief Write the content of Hog-library-dictionary created from the project into a .sim list file
+  #
+  # @param[in] libs      The Hog-Library dictionary with the list of files in the project to write
+  # @param[in] props     The Hog-library dictionary with the file sets
+  # @param[in] simsets       The Hog-library dictionary with the file sets (relevant only for simulation)
+  # @param[in] list_path  The path of the output list file
+  # @param[in] repo_path  The main repository path
+  # @param[in] force      If 1, it will overwrite the existing list files
+  proc WriteSimListFile {simset libs props simsets list_path repo_path {force 0}} {
+    # Writing simulation list file
+    set list_file_name $list_path/${simset}.sim
+    if {$force == 0 && [file exists $list_file_name]} {
+      Msg Info "List file $list_file_name already exists, skipping..."
+      continue
+    }
+
+    set list_file [open $list_file_name a+]
+
+    # Write the header with the simulator
+    puts $list_file "\[files\]"
+    Msg Info "Writing $list_file_name..."
+    foreach lib [Utils::DictGet $simsets $simset] {
+      foreach file [Utils::DictGet $libs $lib] {
+        # Retrieve file properties from prop list
+        set prop [Utils::DictGet $props $file]
+        # Check if file is local to the repository or external
+        if {[Utils::RelativeLocal $repo_path $file] != ""} {
+          set file_path [Utils::RelativeLocal $repo_path $file]
+          set lib_name [file rootname $lib]
+          if {$lib_name != $simset && [file extension $file] == ".vhd" && [file extension $file] == ""} {
+            lappend prop "lib=$lib_name"
+          }
+          puts $list_file "$file_path $prop"
+        } else {
+          # File is not relative to repo or ext_path... Write a Warning and continue
+          Msg Warning "The path of file $file is not relative to your repository. Please check!"
+        }
+      }
+    }
+    close $list_file
   }
 
   namespace eval Codec {

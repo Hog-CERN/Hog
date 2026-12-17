@@ -29,6 +29,8 @@ source "$hog_path/core/git.tcl"
 source "$hog_path/core/version.tcl"
 source "$hog_path/core/project.tcl"
 source "$hog_path/core/generics.tcl"
+source "$hog_path/core/remote_storage.tcl"
+source "$hog_path/tools/vivado/ip_cache.tcl"
 
 #### GLOBAL CONSTANTS
 set CI_STAGES {"generate_project" "simulate_project"}
@@ -888,76 +890,7 @@ proc CheckEnv {project_name ide} {
 # 2. on_rclone: 1 if the path is on Rclone, 0 otherwise
 # 3. config_path: The path to the rclone config file if on Rclone
 proc CheckRemoteIpPath {repo_path ip_path} {
-  global env
-  set on_eos 0
-  set on_rclone 0
-  set config_path ""
-  set old_path [pwd]
-  cd $repo_path
-
-  if {[regexp {^[^/]+:} $ip_path]} {
-    # Rclone path (e.g., dropbox:Project/IPs or eos:user/d/dcieri/...)
-    set on_rclone 1
-    # Check if rclone is available
-    lassign [ExecuteRet rclone --version] rclone_ret rclone_ver
-    if {$rclone_ret != 0} {
-      Msg Warning "Rclone path specified but rclone not found or failed: $rclone_ver"
-      cd $old_path
-      return 0
-    } else {
-      Msg Info "IP remote directory path, on Rclone, is set to: $ip_path"
-      # Check if RCLONE_CONFIG environment variable is set, if not set it to the default path
-      if {[info exists env(HOG_RCLONE_CONFIG)]} {
-        Msg Info "Using rclone config from environment variable HOG_RCLONE_CONFIG: $env(HOG_RCLONE_CONFIG)"
-        set config_path $env(HOG_RCLONE_CONFIG)
-      } else {
-        set config_path "/dev/null"
-        Msg Info "Environment variable HOG_RCLONE_CONFIG not set, using rclone environmental variables..."
-      }
-
-      set remote_name "[lindex [split $ip_path ":"] 0]:"
-      lassign [ExecuteRet rclone listremotes --config $config_path] rclone_list_ret remotes
-      if {$rclone_list_ret != 0} {
-        Msg Warning "Could not list rclone remotes: $remotes"
-        cd $old_path
-        return 0
-      } else {
-        if {![IsInList $remote_name $remotes]} {
-          Msg Warning "Rclone remote $remote_name not found among available remotes: $remotes"
-          cd $old_path
-          return 0
-        }
-      }
-    }
-  } elseif {[string first "/eos/" $ip_path] == 0} {
-    # IP Path is on EOS
-    # Check if kinit is done
-    if {!([info exists ::env(ENABLE_EOS)] && $::env(ENABLE_EOS) == 1)} {
-      Msg Warning "IP remote directory path is on EOS but kinit was not successfull or not done. I will not copy IPs from/to EOS."
-      cd $old_path
-      return 0
-    }
-    # Check if eos is mounted
-    if {[file isdirectory $ip_path]} {
-      Msg Info "Eos is mounted in the current machine. Treating it as a normal directory..."
-    } else {
-      set on_eos 1
-      lassign [eos "ls $ip_path"] ret result
-      if {$ret != 0} {
-        Msg Warning "Could not run ls for for EOS path: $ip_path (error: $result). \
-        Either the drectory does not exist or there are (temporary) problem with EOS."
-        cd $old_path
-        return 0
-      } else {
-        Msg Info "IP remote directory path, on EOS, is set to: $ip_path"
-      }
-    }
-  } else {
-    file mkdir $ip_path
-  }
-
-  cd $old_path
-  return [list 1 $on_eos $on_rclone $config_path]
+  return [RemoteStorage::CheckRemoteIpPath $repo_path $ip_path]
 }
 
 proc CheckProjVer {repo_path project {sim 0} {ext_path ""}} {
@@ -2244,28 +2177,7 @@ proc DoxygenVersion {target_version} {
 #
 #  @returns a list of 2 elements: the return value (0 if no error occurred) and the output of the EOS command
 proc eos {command {attempt 1}} {
-  global env
-  if {![info exists env(EOS_MGM_URL)]} {
-    Msg Warning "Environment variable EOS_MGM_URL not set, setting it to default value root://eosuser.cern.ch"
-    set ::env(EOS_MGM_URL) "root://eosuser.cern.ch"
-  }
-  if {$attempt < 1} {
-    Msg Warning "The value of attempt should be 1 or more, not $attempt, setting it to 1 as default"
-    set attempt 1
-  }
-  for {set i 0} {$i < $attempt} {incr i} {
-    set ret [catch {exec -ignorestderr eos {*}$command} result]
-    if {$ret == 0} {
-      break
-    } else {
-      if {$attempt > 1} {
-        set wait [expr {1 + int(rand() * 29)}]
-        Msg Warning "Command $command failed ($i/$attempt): $result, trying again in $wait seconds..."
-        after [expr {$wait * 1000}]
-      }
-    }
-  }
-  return [list $ret $result]
+  return [RemoteStorage::Eos $command $attempt]
 }
 
 ## @brief Quote a string for a POSIX shell single-quoted literal.
@@ -2886,93 +2798,8 @@ proc GetDefinesFromConf {proj_dir} {
 # @return a      dictionary with the simulation sets, where the keys are the simulation set names
 #                      and the values are dictionaries with the properties of each simulation set
 proc GetSimSets {project_name repo_path {simsets ""} {ghdl 0} {no_conf 0}} {
-  set simsets_dict [dict create]
-  set list_dir "$repo_path/Top/$project_name/list"
-  set list_files []
-  if {$simsets != ""} {
-    foreach s $simsets {
-      set list_file "$list_dir/$s.sim"
-      if {[file exists $list_file]} {
-        lappend list_files $list_file
-      } elseif {$s != "sim_1"} {
-        Msg CriticalWarning "Simulation set list file $list_file not found."
-        return ""
-      }
-    }
-  } else {
-    set list_files [glob -nocomplain -directory $list_dir "*.sim"]
-  }
-
-  # Get simulation properties from conf file
-  set proj_dir [file normalize $repo_path/Top/$project_name]
-  set sim_file [file normalize $proj_dir/sim.conf]
-
-  foreach list_file $list_files {
-    set file_name [file tail $list_file]
-    set simset_name [file rootname $file_name]
-    set fp [open $list_file r]
-    set file_data [read $fp]
-    close $fp
-    set data [split $file_data "\n"]
-
-    set firstline [lindex $data 0]
-    # Find simulator
-    if {[regexp {^ *\# *Simulator} $firstline]} {
-      set simulator_prop [regexp -all -inline {\S+} $firstline]
-      set simulator [string tolower [lindex $simulator_prop end]]
-    } else {
-      Msg Warning "Simulator not set in $simset_name.sim. \
-      The first line of $simset_name.sim should be #Simulator <SIMULATOR_NAME>,\
-      where <SIMULATOR_NAME> can be xsim, questa, modelsim, ghdl, riviera, activehdl,\
-      ies, or vcs, e.g. #Simulator questa.\
-      Setting simulator by default to xsim."
-      set simulator "xsim"
-    }
-    if {$simulator eq "skip_simulation"} {
-      Msg Info "Skipping simulation for $simset_name"
-      continue
-    }
-    if {($ghdl == 1 && $simulator != "ghdl") || ($ghdl == 0 && $simulator == "ghdl")} {
-      continue
-    }
-
-    set SIM_PROPERTIES ""
-    if {[file exists $sim_file] && $no_conf == 0} {
-      set SIM_PROPERTIES [ReadConf $sim_file]
-    }
-
-    set global_sim_props [dict create]
-    dict set global_sim_props "properties" [DictGet $SIM_PROPERTIES "sim"]
-    dict set global_sim_props "generics" [DictGet $SIM_PROPERTIES "generics"]
-    dict set global_sim_props "hog" [DictGet $SIM_PROPERTIES "hog"]
-
-
-    set sim_dict [dict create]
-    dict set sim_dict "simulator" $simulator
-    if {[dict exists $SIM_PROPERTIES $simset_name]} {
-      dict set sim_dict "properties" [DictGet $SIM_PROPERTIES $simset_name]
-      dict set sim_dict "generics" [DictGet $SIM_PROPERTIES "$simset_name:generics"]
-      dict set sim_dict "hog" [DictGet $SIM_PROPERTIES "$simset_name:hog"]
-    } elseif {$no_conf == 0} {
-      # Retrieve properties from .sim file
-      set conf_dict [ReadConf $list_file]
-      set sim_dict [MergeDict $sim_dict $conf_dict 0]
-    }
-    set sim_dict [MergeDict $sim_dict $global_sim_props 0]
-    dict set simsets_dict $simset_name $sim_dict
-  }
-  return $simsets_dict
+  return [ListFile::GetSimSets $project_name $repo_path $simsets $ghdl $no_conf]
 }
-
-## @brief Gets all custom <simset>:generics from sim.conf
-#
-# @param[in] proj_dir:    the top folder of the project
-# @return nested dict with all <simset>:generics
-#
-proc GetSimsetGenericsFromConf {proj_dir} {
-  return [Conf::GetSimsetGenerics $proj_dir]
-}
-
 
 ## Returns the group name from the project directory
 #
@@ -3720,17 +3547,7 @@ proc GitVersion {target_version} {
 #
 # @return 1 if the file exists, 0 if it does not exist or if rclone could not be run
 proc RcloneFileExists {remote_file config_path} {
-  if {[catch {exec rclone ls $remote_file --config $config_path 2>@1} result opt] == 0} {
-    return 1
-  }
-  # rclone exits with 3 (directory not found) or 4 (file not found) when the file is simply not there
-  set rclone_ret [lindex [dict get $opt -errorcode] end]
-  if {$rclone_ret ne "3" && $rclone_ret ne "4"} {
-    Msg CriticalWarning "Could not check if $remote_file is in the Rclone repository: $result"
-  } else {
-    Msg Debug "$remote_file not found in the Rclone repository (rclone exit code $rclone_ret)."
-  }
-  return 0
+  return [RemoteStorage::RcloneFileExists $remote_file $config_path]
 }
 
 ## @brief Copy IP generated files from/to a remote o local directory (possibly EOS)
@@ -3746,215 +3563,9 @@ proc RcloneFileExists {remote_file config_path} {
 # @param[in] force: if not set to 0, will copy the IP to the remote directory even if it is already present
 #
 proc HandleIP {what_to_do xci_file ip_path repo_path on_eos on_rclone rclone_config_path {gen_dir "."} {force 0}} {
-  global env
-  if {!($what_to_do eq "push") && !($what_to_do eq "pull")} {
-    Msg Error "You must specify push or pull as first argument."
-  }
-
-  if {[catch {package require tar} TARPACKAGE]} {
-    Msg CriticalWarning "Cannot find package tar. You can fix this by installing package \"tcllib\""
-    return -1
-  }
-
-  set old_path [pwd]
-  cd $repo_path
-
-  if {!([file exists $xci_file])} {
-    Msg CriticalWarning "Could not find $xci_file."
-    cd $old_path
-    return -1
-  }
-
-
-  set xci_path [file dirname $xci_file]
-  set xci_name [file tail $xci_file]
-  set xci_ip_name [file rootname [file tail $xci_file]]
-  set xci_dir_name [file tail $xci_path]
-  set gen_path $gen_dir
-
-  set hash [Md5Sum $xci_file]
-  set file_name $xci_name\_$hash
-
-  # Check if the IP is a subcore of a BD file
-
-  set scope [get_property -quiet SCOPE [get_ips $xci_ip_name]]
-  if {$scope != ""} {
-    Msg Debug "IP $xci_name is a subcore of a BD file, will not pull/push it from/to the remote directory."
-    return 0
-  }
-
-  Msg Info "Preparing to $what_to_do IP: $xci_name ($file_name)."
-
-  if {$what_to_do eq "push"} {
-    set will_copy 0
-    set will_remove 0
-    if {$on_rclone == 1} {
-      # lassign [ExecuteRet rclone ls $ip_path/$file_name.tar --config $rclone_config_path] ret result
-      if {[RcloneFileExists $ip_path/$file_name.tar $rclone_config_path] == 0} {
-        set will_copy 1
-      } else {
-        if {$force == 0} {
-          Msg Info "IP already in the Rclone repository, will not copy..."
-        } else {
-          Msg Info "IP already in the Rclone repository, will forcefully replace..."
-          set will_copy 1
-          set will_remove 1
-        }
-      }
-    } elseif {$on_eos == 1} {
-      lassign [eos "ls $ip_path/$file_name.tar"] ret result
-      if {$ret != 0} {
-        set will_copy 1
-      } else {
-        if {$force == 0} {
-          Msg Info "IP already in the EOS repository, will not copy..."
-        } else {
-          Msg Info "IP already in the EOS repository, will forcefully replace..."
-          set will_copy 1
-          set will_remove 1
-        }
-      }
-    } else {
-      if {[file exists "$ip_path/$file_name.tar"]} {
-        if {$force == 0} {
-          Msg Info "IP already in the local repository, will not copy..."
-        } else {
-          Msg Info "IP already in the local repository, will forcefully replace..."
-          set will_copy 1
-          set will_remove 1
-        }
-      } else {
-        set will_copy 1
-      }
-    }
-
-    if {$will_copy == 1} {
-      # Check if there are files in the .gen directory first and copy them into the right place
-      Msg Info "Looking for generated files in $gen_path..."
-      set ip_gen_files [glob -nocomplain $gen_path/*]
-
-      #here we should remove the .xci file from the list if it's there
-
-      if {[llength $ip_gen_files] > 0} {
-        Msg Info "Found some IP synthesised files matching $xci_ip_name"
-        if {$will_remove == 1} {
-          Msg Info "Removing old synthesised directory $ip_path/$file_name.tar..."
-          if {$on_rclone == 1} {
-            lassign [ExecuteRet rclone delete $ip_path/$file_name.tar --config $rclone_config_path] ret result
-            if {$ret != 0} {
-              Msg CriticalWarning "Could not delete file from Rclone: $result"
-            }
-          } elseif {$on_eos == 1} {
-            eos "rm -rf $ip_path/$file_name.tar" 5
-          } else {
-            file delete -force "$ip_path/$file_name.tar"
-          }
-        }
-
-        Msg Info "Creating local archive with IP generated files..."
-        set tar_files []
-
-        set at_least_one_long 0
-        foreach f $ip_gen_files {
-          set new_f "[Relative [file normalize $repo_path] $f]"
-          set len [string length $new_f]
-          if {$len > 254} {
-            Msg Warning "One file in $xci_ip_name is too long ($len chars): $new_f"
-            set at_least_one_long 1
-          }
-          lappend tar_files $new_f
-        }
-
-        Msg Debug "Tar files: $tar_files"
-        if {$at_least_one_long == 1} {
-          Msg Warning "Using regular tar, please cross your fingers..."
-          #lassign [ExecuteRet tar --format=pax -cf $file_name.tar {*}$tar_files] ret_tar result_tar
-          lassign [ExecuteRet tar -cf $file_name.tar {*}$tar_files] ret_tar result_tar
-          if {$ret_tar != 0} {
-            Msg CriticalWarning "Something went wrong when using regular tar. Error message: $result_tar"
-          }
-        } else {
-          if {[catch { ::tar::create $file_name.tar $tar_files } err]} {
-            Msg Warning "Tcl built-in tar failed: $err, will try regular tar..."
-            #lassign [ExecuteRet tar --format=pax -cf $file_name.tar {*}$tar_files] ret_tar result_tar
-            lassign [ExecuteRet tar -cf $file_name.tar {*}$tar_files] ret_tar result_tar
-            if {$ret_tar != 0} {
-              Msg CriticalWarning "Something went wrong when using regular tar. Error message: $result_tar"
-            }
-          }
-        }
-
-        Msg Info "Copying IP generated files for $xci_name..."
-        if {$on_rclone == 1} {
-          lassign [ExecuteRet rclone copyto $file_name.tar $ip_path/$file_name.tar --config $rclone_config_path] ret result
-          if {$ret != 0} {
-            Msg CriticalWarning "Something went wrong when copying the IP files to Rclone. Error message: $result"
-          }
-        } elseif {$on_eos == 1} {
-          lassign [ExecuteRet xrdcp -f -s $file_name.tar $::env(EOS_MGM_URL)//$ip_path/] ret msg
-          if {$ret != 0} {
-            Msg CriticalWarning "Something went wrong when copying the IP files to EOS. Error message: $msg"
-          }
-        } else {
-          Copy "$file_name.tar" "$ip_path/"
-        }
-        Msg Info "Removing local archive"
-        file delete $file_name.tar
-      } else {
-        Msg Warning "Could not find synthesized files matching $gen_path/$file_name*"
-      }
-    }
-  } elseif {$what_to_do eq "pull"} {
-    if {$on_rclone == 1} {
-      # lassign [ExecuteRet rclone ls $ip_path/$file_name.tar --config $rclone_config_path] ret result
-      if {[RcloneFileExists $ip_path/$file_name.tar $rclone_config_path] == 0} {
-        Msg Info "Nothing for $xci_name was found in the Rclone repository, cannot pull."
-        cd $old_path
-        return -1
-      } else {
-        Msg Info "IP $xci_name found in the Rclone repository $ip_path, copying it locally to $repo_path..."
-        lassign [ExecuteRet rclone copyto $ip_path/$file_name.tar $file_name.tar --config $rclone_config_path] ret_copy result_copy
-        if {$ret_copy != 0} {
-          Msg CriticalWarning "Something went wrong when copying the IP files from Rclone. Error message: $result_copy"
-        }
-      }
-    } elseif {$on_eos == 1} {
-      lassign [eos "ls $ip_path/$file_name.tar"] ret result
-      if {$ret != 0} {
-        Msg Info "Nothing for $xci_name was found in the EOS repository, cannot pull."
-        cd $old_path
-        return -1
-      } else {
-        set remote_tar "$::env(EOS_MGM_URL)//$ip_path/$file_name.tar"
-        Msg Info "IP $xci_name found in the repository $remote_tar, copying it locally to $repo_path..."
-
-        lassign [ExecuteRet xrdcp -f -r -s $remote_tar $repo_path] ret msg
-        if {$ret != 0} {
-          Msg CriticalWarning "Something went wrong when copying the IP files to EOS. Error message: $msg"
-        }
-      }
-    } else {
-      if {[file exists "$ip_path/$file_name.tar"]} {
-        Msg Info "IP $xci_name found in local repository $ip_path/$file_name.tar, copying it locally to $repo_path..."
-        Copy $ip_path/$file_name.tar $repo_path
-      } else {
-        Msg Info "Nothing for $xci_name was found in the local IP repository, cannot pull."
-        cd $old_path
-        return -1
-      }
-    }
-
-    if {[file exists $file_name.tar]} {
-      remove_files $xci_file
-      Msg Info "Extracting IP files from archive to $repo_path..."
-      ::tar::untar $file_name.tar -dir $repo_path -noperms
-      Msg Info "Removing local archive"
-      file delete $file_name.tar
-      add_files -norecurse -fileset sources_1 $xci_file
-    }
-  }
-  cd $old_path
-  return 0
+  set kind [expr {$on_rclone == 1 ? "rclone" : $on_eos == 1 ? "eos" : "local"}]
+  set remote [dict create kind $kind path $ip_path config $rclone_config_path]
+  return [Tools::Vivado::HandleIP $what_to_do $xci_file $remote $repo_path $gen_dir $force]
 }
 
 ## Convert hex version to M.m.p string
@@ -6442,21 +6053,7 @@ proc ReadConf {file_name} {
 #  @returns a dictionary with the full name of the files as key and a SHA as value
 #
 proc ReadExtraFileList {extra_file_name} {
-  set extra_file_dict [dict create]
-  if {[file exists $extra_file_name]} {
-    set file [open $extra_file_name "r"]
-    set file_data [read $file]
-    close $file
-
-    set data [split $file_data "\n"]
-    foreach line $data {
-      if {![regexp {^ *$} $line] & ![regexp {^ *\#} $line]} {
-        set ip_and_md5 [regexp -all -inline {\S+} $line]
-        dict lappend extra_file_dict "[lindex $ip_and_md5 0]" "[lindex $ip_and_md5 1]"
-      }
-    }
-  }
-  return $extra_file_dict
+  return [ListFile::ReadExtraFileList $extra_file_name]
 }
 
 
@@ -7004,33 +6601,7 @@ proc WriteGitLabCIYAML {proj_name {ci_conf ""}} {
 # @param[in] repo_path  The main repository path
 # @param[in] ext_path   The external path
 proc WriteListFiles {libs props list_path repo_path {ext_path ""}} {
-  # Writing simulation list files
-  foreach lib [dict keys $libs] {
-    if {[llength [DictGet $libs $lib]] > 0} {
-      set list_file_name $list_path$lib
-      set list_file [open $list_file_name w]
-      Msg Info "Writing $list_file_name..."
-      puts $list_file "#Generated by Hog on [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]"
-      foreach file [DictGet $libs $lib] {
-        # Retrieve file properties from prop list
-        set prop [DictGet $props $file]
-        # Check if file is local to the repository or external
-        if {[RelativeLocal $repo_path $file] != ""} {
-          set file_path [RelativeLocal $repo_path $file]
-          puts $list_file "$file_path $prop"
-        } elseif {[RelativeLocal $ext_path $file] != ""} {
-          set file_path [RelativeLocal $ext_path $file]
-          set ext_list_file [open "[file rootname $list_file].ext" a]
-          puts $ext_list_file "$file_path $prop"
-          close $ext_list_file
-        } else {
-          # File is not relative to repo or ext_path... Write a Warning and continue
-          Msg Warning "The path of file $file is not relative to your repository. Please check!"
-        }
-      }
-      close $list_file
-    }
-  }
+  ListFile::WriteListFiles $libs $props $list_path $repo_path $ext_path
 }
 
 # @brief Write the content of Hog-library-dictionary created from the project into a .sim list file
@@ -7042,37 +6613,7 @@ proc WriteListFiles {libs props list_path repo_path {ext_path ""}} {
 # @param[in] repo_path  The main repository path
 # @param[in] force      If 1, it will overwrite the existing list files
 proc WriteSimListFile {simset libs props simsets list_path repo_path {force 0}} {
-  # Writing simulation list file
-  set list_file_name $list_path/${simset}.sim
-  if {$force == 0 && [file exists $list_file_name]} {
-    Msg Info "List file $list_file_name already exists, skipping..."
-    continue
-  }
-
-  set list_file [open $list_file_name a+]
-
-  # Write the header with the simulator
-  puts $list_file "\[files\]"
-  Msg Info "Writing $list_file_name..."
-  foreach lib [DictGet $simsets $simset] {
-    foreach file [DictGet $libs $lib] {
-      # Retrieve file properties from prop list
-      set prop [DictGet $props $file]
-      # Check if file is local to the repository or external
-      if {[RelativeLocal $repo_path $file] != ""} {
-        set file_path [RelativeLocal $repo_path $file]
-        set lib_name [file rootname $lib]
-        if {$lib_name != $simset && [file extension $file] == ".vhd" && [file extension $file] == ""} {
-          lappend prop "lib=$lib_name"
-        }
-        puts $list_file "$file_path $prop"
-      } else {
-        # File is not relative to repo or ext_path... Write a Warning and continue
-        Msg Warning "The path of file $file is not relative to your repository. Please check!"
-      }
-    }
-  }
-  close $list_file
+  ListFile::WriteSimListFile $simset $libs $props $simsets $list_path $repo_path $force
 }
 
 

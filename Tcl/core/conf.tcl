@@ -150,27 +150,6 @@ namespace eval Conf {
     return $maxThreads
   }
 
-  ## @brief Gets all custom <simset>:generics from sim.conf
-  #
-  # @param[in] proj_dir:    the top folder of the project
-  # @return nested dict with all <simset>:generics
-  #
-  proc GetSimsetGenerics {proj_dir} {
-    set simsets_generics_dict [dict create]
-    set top_dir "Top/$proj_dir"
-    set conf_file "$top_dir/sim.conf"
-    set conf_index 1
-
-    if {[file exists $conf_file]} {
-      set properties [Conf::Read [lindex [GetConfFiles $top_dir] $conf_index]]
-      # Filter the dictionary for keys ending with ":generics"
-      set simsets_generics_dict [dict filter $properties key *:generics]
-    } else {
-      Msg Warning "File $conf_file not found."
-    }
-    return $simsets_generics_dict
-  }
-
   ## Read a property configuration file and returns a dictionary
   #
   #  @param[in]    file_name the configuration file
